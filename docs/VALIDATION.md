@@ -685,6 +685,14 @@ Stated plainly, because it is the question that matters:
   were rendered there; a compressed one was checked only to say which
   package it needs. Textures and Apple CgBI PNGs are rendered for review
   only -- the recovered file and its hashes are never changed.
+  Since v2026.11.343, AAPL ASTC 4x4 snapshots stored in 32x32-block tiles
+  are un-tiled before decoding. The layout was measured by others (iLEAPP)
+  and tested here only with built textures of one-color blocks, decoded
+  by a stand-in. Which bit order a tile uses is taken from an `@2x` in the
+  file's name on the evidence. That rule was measured on one device, and
+  what decides it is not established. A carved snapshot has no name and is
+  drawn in the 1x order, so a 2x one may be drawn scrambled. A tiled file
+  whose length fits neither layout is not drawn at all.
 - **Anything behind a file dialog** is not covered by the browser
   tests: a native Browse dialog cannot be driven from the page, so
   choosing a source, a logo or a hash set that way is untested. The

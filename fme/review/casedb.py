@@ -441,6 +441,21 @@ class CaseDB:
                         "position, key) VALUES (?,?,?,?,?,?)",
                         (code, name, color, lock, position, key))
 
+            folder = os.path.dirname(self.path)
+            new_case = self._con.execute(
+                "SELECT 1 FROM meta WHERE key='created'").fetchone() is None \
+                and not any(os.path.isdir(os.path.join(folder, d))
+                            for d in ("thumbs", "_previews"))
+            if new_case:
+                # Made by this release's texture decoder: nothing in it is
+                # from an older one (media_gui._refresh_texture_renders). An
+                # old case has no such key and is refreshed when opened --
+                # and so is a folder from before case.db existed, whose
+                # tiles were drawn before this case.db was made.
+                from fme.engines import textures as _textures
+                self._con.execute(
+                    "INSERT OR IGNORE INTO meta (key, value) VALUES ('texture_decode', ?)",
+                    (str(_textures.DECODE_VERSION),))
             for key, value in (("created", _now()), ("case_number", case_number),
                                ("examiner", self.examiner),
                                ("version", __version__)):
@@ -1167,7 +1182,47 @@ class CaseDB:
             self._con.commit()
         return affected
 
+    # -- settings kept with the case -------------------------------------
+    def meta_value(self, key: str, default: str = "") -> str:
+        with self._guard():
+            row = self._con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            return row["value"] if row and row["value"] is not None else default
+
+    def set_meta_value(self, key: str, value: str) -> None:
+        with self._guard():
+            self._con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)",
+                              (key, str(value)))
+            self._con.commit()
+
     # -- derived results -------------------------------------------------
+    def drop_derived(self, sha256s, kinds) -> int:
+        """Forget these files' results of these kinds -- each kind a name,
+        or a prefix ending in "*" -- so the next pass makes them again.
+        Results of other kinds and other files are kept."""
+        sha256s = sorted({d for d in sha256s if d})
+        if not sha256s or not kinds:
+            return 0
+        clauses, args = [], []
+        for kind in kinds:
+            if kind.endswith("*"):
+                clauses.append("kind LIKE ?")
+                args.append(kind[:-1].replace("%", r"\%").replace("_", r"\_") + "%")
+            else:
+                clauses.append("kind = ?")
+                args.append(kind)
+        kinds_sql = " OR ".join(c + (" ESCAPE '\\'" if "LIKE" in c else "") for c in clauses)
+        dropped = 0
+        with self._guard():
+            for start in range(0, len(sha256s), 500):
+                chunk = sha256s[start:start + 500]
+                dropped += self._con.execute(
+                    f"DELETE FROM derived WHERE ({kinds_sql}) AND sha256 IN "
+                    f"({','.join('?' * len(chunk))})", args + chunk).rowcount
+            if dropped:
+                self._log("derived-dropped", "", f"{dropped} result(s) of {len(sha256s)} file(s)")
+            self._con.commit()
+        return dropped
+
     def save_derived(self, kind: str, values: dict) -> int:
         """Store a pass's results, replacing anything of that kind."""
         with self._guard():

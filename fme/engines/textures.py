@@ -34,6 +34,7 @@ changes from it, both about files from a seized device being hostile:
 from __future__ import annotations
 
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -264,10 +265,92 @@ def _lzfse(buf: bytes) -> bytes:
         raise TextureError(f"its LZFSE data is damaged ({exc})") from None
 
 
+# Bump when a texture's decode changes, so what was made from the older one --
+# tiles, previews, a picture's similarity, faces and descriptions -- is made
+# again (media_gui._refresh_texture_renders). 2: tiled ASTC 4x4 is untiled.
+DECODE_VERSION = 2
+
+# ---- tiled ASTC 4x4 in AAPL textures (v2026.11.343) ----------------------
+#
+# Ported from the other tool's 2026.5.9 (gleapp/imaging.py), itself from
+# iLEAPP's scripts/ktx/ios_ktx2png.py, where the layout was measured. App
+# snapshots and other AAPL textures from iOS 16 to 27 hold their ASTC 4x4
+# blocks either in raster order -- one block per 4x4 pixels, HEAD word 12 = 0
+# or a HEAD too short to hold it -- or in tiles of 32x32 blocks, Z-ordered
+# inside each tile, on a surface padded to whole tiles plus one block (HEAD
+# word 12 = 1). FME handed the tiled ones to the block decoder as stored, and
+# drew a scrambled picture: the app-switcher snapshot of what was on screen.
+# Any other length, or a length its word 12 disagrees with, is refused --
+# the decoder would draw a cut-short texture as a whole one. Apple documents
+# none of it.
+#
+# Inside a tile x sits in the even bits and y in the odd, except on a 2x
+# screen, where an @2x file name takes the swapped order. That was measured on
+# one 2x device (iOS 26.2.1); what decides it is not established.
+_ASTC_BLOCK_BYTES = 16
+_TILE_BLOCKS = 32
+
+
+def _spread_bits(value: int) -> int:
+    """Interleave a 5-bit value with zeros: abcde -> 0a0b0c0d0e."""
+    result = 0
+    for bit in range(5):
+        result |= ((value >> bit) & 1) << (2 * bit)
+    return result
+
+
+_MORTON_EVEN = tuple(_spread_bits(v) for v in range(_TILE_BLOCKS))
+_MORTON_ODD = tuple(_spread_bits(v) << 1 for v in range(_TILE_BLOCKS))
+# "_<n>" is FME's own: OutputManager._dest adds it when a name is taken, and
+# snapshot names repeat from app to app (every app's
+# UIApplicationAutomaticSnapshotDefault-Compatibility@2x.ktx).
+_SCALE_IN_NAME = re.compile(r"@(\d+)x(?:_\d+)?\.ktx$", re.IGNORECASE)
+
+
+def image_scale(name) -> Optional[int]:
+    """The screen scale in a snapshot's file name (``<id>@2x.ktx``), or None.
+    The file name only, never the folders above it."""
+    if not name:
+        return None
+    match = _SCALE_IN_NAME.search(re.split(r"[\\/]", str(name))[-1])
+    return int(match.group(1)) if match else None
+
+
+def aapl_astc44_raster(data: bytes, w: int, h: int, word12: int, scale) -> Optional[bytes]:
+    """An AAPL texture's ASTC 4x4 blocks in raster order, or None for a
+    length that is neither the raster nor the tiled one."""
+    bx, by = -(-w // 4), -(-h // 4)
+    exact = bx * by
+    tx, ty = -(-bx // _TILE_BLOCKS), -(-by // _TILE_BLOCKS)
+    padded = tx * ty * _TILE_BLOCKS * _TILE_BLOCKS
+    count, rem = divmod(len(data), _ASTC_BLOCK_BYTES)
+    if rem:
+        return None
+    if count == exact and word12 == 0:
+        return data
+    if word12 != 1 or count not in (padded, padded + 1):
+        return None
+    mx, my = (_MORTON_ODD, _MORTON_EVEN) if scale == 2 else (_MORTON_EVEN, _MORTON_ODD)
+    src = memoryview(data)
+    out = bytearray(exact * _ASTC_BLOCK_BYTES)
+    pos = 0
+    for y in range(by):
+        row = (y // _TILE_BLOCKS) * tx
+        ybits = my[y % _TILE_BLOCKS]
+        for x in range(bx):
+            idx = ((row + x // _TILE_BLOCKS) * _TILE_BLOCKS * _TILE_BLOCKS
+                   + (mx[x % _TILE_BLOCKS] | ybits))
+            start = idx * _ASTC_BLOCK_BYTES
+            out[pos:pos + _ASTC_BLOCK_BYTES] = src[start:start + _ASTC_BLOCK_BYTES]
+            pos += _ASTC_BLOCK_BYTES
+    return bytes(out)
+
+
 def _parse_aapl(b: bytes):
-    """Apple's chunked texture: (glInternalFormat, width, height, payload)."""
+    """Apple's chunked texture: (glInternalFormat, width, height, payload,
+    HEAD word 12 -- the tiling flag, 0 where the HEAD is too short)."""
     pos, n = 8, len(b)
-    glinternal = w = h = 0
+    glinternal = w = h = word12 = 0
     dpos = dsize = 0
     compressed = False
     while pos + 8 <= n:
@@ -279,6 +362,8 @@ def _parse_aapl(b: bytes):
         if ident == b"HEAD" and body + 44 <= n:
             vals = struct.unpack_from("<11I", b, body)
             glinternal, w, h = vals[4], vals[6], vals[7]
+            if size >= 52 and body + 52 <= n:
+                word12 = struct.unpack_from("<I", b, body + 48)[0]
         elif ident == b"LZFS":
             dpos, dsize, compressed = body + 4, size - 4, True
         elif ident in (b"astc", b"ASTC"):
@@ -287,7 +372,7 @@ def _parse_aapl(b: bytes):
     if not (glinternal and w and h and dsize > 0):
         raise TextureError("the AAPL texture has no usable header or data")
     raw = bytes(b[dpos:dpos + dsize])
-    return glinternal, w, h, (_lzfse(raw) if compressed else raw)
+    return glinternal, w, h, (_lzfse(raw) if compressed else raw), word12
 
 
 def _parse_ktx1(b: bytes):
@@ -311,8 +396,11 @@ def _parse_ktx1(b: bytes):
     return glinternal, w, h, (payload[4:4 + size] if size else payload[4:])
 
 
-def decode_texture_here(path: str):
+def decode_texture_here(path: str, name: Optional[str] = None):
     """A KTX or AAPL texture as an RGB PIL image, in this process.
+
+    `name` is the file's name on the evidence when the bytes are read under
+    another; a snapshot's @2x scale is read from it.
 
     **Only the isolated worker calls this.** The block decoder can crash the
     process; everything else goes through `render_texture`.
@@ -323,7 +411,14 @@ def decode_texture_here(path: str):
         b = fh.read()
     kind = kind_of(b[:16])
     if kind == "aapl":
-        glinternal, w, h, data = _parse_aapl(b)
+        glinternal, w, h, data, word12 = _parse_aapl(b)
+        if glinternal in (0x93B0, 0x93D0):          # ASTC 4x4, linear or sRGB
+            data = aapl_astc44_raster(data, w, h, word12, image_scale(name or path))
+            if data is None:
+                raise TextureError(
+                    "the AAPL texture's ASTC data is neither the raster nor the "
+                    "tiled length for its size, so it is cut short or laid out "
+                    "in a way not known; it is not drawn rather than drawn wrong")
     elif kind == "ktx":
         glinternal, w, h, data = _parse_ktx1(b)
     else:
@@ -363,7 +458,7 @@ def decode_texture_here(path: str):
 def texture_worker(args: list) -> int:
     """The child's side: decode args[0], write a PNG to args[1]."""
     try:
-        decode_texture_here(args[0]).save(args[1], "PNG")
+        decode_texture_here(args[0], args[2] if len(args) > 2 else None).save(args[1], "PNG")
     except TextureError as exc:
         print(str(exc), file=sys.stderr)
         return 3
@@ -373,7 +468,26 @@ def texture_worker(args: list) -> int:
     return 0
 
 
-def render_texture(path: str):
+# Where a stored file's name on the evidence is asked for when a caller gives
+# none: set by the interface (media_gui._evidence_name), which knows each
+# case's records. The name a file is stored under is no guide -- the file
+# system walk replaces "@" with "_" (Snap@2x.ktx is stored as ..._Snap_2x.ktx),
+# and the @2x scale decides the tiles' bit order.
+evidence_name = None
+
+
+def _name_for(path: str) -> Optional[str]:
+    lookup = evidence_name
+    if lookup is None:
+        return None
+    try:
+        found = lookup(path)
+    except Exception:  # noqa: BLE001 - a lookup is a hint, never a failure
+        return None
+    return str(found) if found else None
+
+
+def render_texture(path: str, name: Optional[str] = None):
     """A KTX or AAPL texture as a loaded PIL image, decoded in a child process.
 
     Raises TextureError with the child's reason, or with "crashed" when the
@@ -386,8 +500,9 @@ def render_texture(path: str):
     handle, out = tempfile.mkstemp(suffix=".png", prefix="fme-texture-")
     os.close(handle)
     try:
-        outcome = isolated.run("texture", [os.path.abspath(path), out],
-                               TEXTURE_TIME_LIMIT)
+        name = name or _name_for(path)
+        outcome = isolated.run("texture", [os.path.abspath(path), out]
+                               + ([str(name)] if name else []), TEXTURE_TIME_LIMIT)
         if not outcome.ok:
             reason = outcome.detail
             if outcome.status == "failed" and ": " in reason:

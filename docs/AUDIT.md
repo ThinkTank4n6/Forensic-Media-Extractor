@@ -561,3 +561,36 @@ Not taken: its `archive.py` staging and relinking of logical evidence (FME
 does not stage), its report and LAVA wording (FME's are its own), and its
 test fixtures other than the E01 writer (`tests/ewfwriter.py`).
 
+## The other tool's 2026.5.9 (2026-11-30), against FME v2026.11.342
+
+Compared with its 2026.5.8. Twenty-two files changed: three that matter to
+FME and some wording.
+
+1. **Tiled ASTC in AAPL textures** (its `imaging.py`, `_texworker.py`). iOS
+   16 and later store app-switcher snapshots with their ASTC 4x4 blocks
+   either in raster order or Morton-tiled in 32x32-block tiles, padded,
+   with one trailing block; HEAD word 12 says which, and an `@2x` name
+   swaps the bit order (the layout was measured by iLEAPP). FME decoded the
+   tiled ones as raster: a scrambled picture. **Taken in v2026.11.343**, as
+   `textures.aapl_astc44_raster`, with the same refusal of a length that
+   fits neither layout. It versions its preview cache names
+   (`preview_cache_name`); FME instead records the decoder in each case and,
+   on opening an older case, drops the textures' tiles, previews **and**
+   every result made from their pixels (similar pictures, edit
+   fingerprints, screening, faces, content) -- a versioned preview would
+   have left a scrambled picture's fingerprints matching.
+2. **A zip's DOS date is not an instant** (its `archive.py`, `nested.py`).
+   It had turned a member's DOS date into UTC; it now keeps it as a reading
+   and uses the extended timestamp (0x5455) when there is one. FME already
+   kept the DOS date as a reading. **Taken: the extended timestamp**, which
+   FME had not read (`sources._zip_utc_mtime`). Checked against qnxprobe's
+   exports: it writes the field only for an exFAT entry with a valid
+   offset, so the two tools now agree member by member.
+3. **Its reading of qnxprobe's `<volume>.times.tsv`** beside an export, for
+   created and accessed readings. Not taken: FME reads volumes with qnxprobe
+   directly and has those times already; an exported zip fed to FME gets
+   the modified time, by the rule above.
+
+Not taken: its report, LAVA and help wording, and its file-dialog patterns
+(FME already lists L01, Lx01 and AD1).
+

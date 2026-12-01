@@ -3856,12 +3856,27 @@ async function followOpen(jobId, outDir, ticket) {
   }
 }
 
+// Opening a case releases every earlier copy of it on the server, and a
+// request naming a released copy is answered 410. The gallery on screen --
+// that earlier copy, when the case is opened again -- kept loading its lazy
+// tiles while the open ran, and each came back 410: a broken tile, and an
+// error in the console that GitHub's browser test caught (v2026.11.343).
+// Its loads are stopped when an open begins; the gallery is drawn again if
+// the open fails.
+function stopTileLoads() {
+  document.querySelectorAll('#gallery [src*="job="]').forEach(el => {
+    el.removeAttribute("src");
+    if (el.tagName === "VIDEO") el.load();
+  });
+}
+
 async function openCase(outDir) {
   // A second click on the case being opened is not a second open.
   if (openingCase === outDir) return;
   $("cases-err").textContent = "";
   const ticket = claimPage();
   openingCase = outDir;
+  stopTileLoads();
   showOpening(outDir, "Starting…", 2);
   try {
     const started = await api("/api/cases/open", {
@@ -3894,6 +3909,7 @@ async function openCase(outDir) {
   } catch (e) {
     $("cases-err").textContent = e.message;
     toast(esc(e.message), true);
+    if (ticket === pageTicket && jobId) render();   // the case still on screen
   } finally {
     if (openingCase === outDir) endOpening();
   }

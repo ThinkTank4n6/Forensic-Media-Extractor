@@ -72,6 +72,7 @@ from fme.exports import export_files
 from fme.exports import report
 from fme.exports import report_html
 from fme.engines import content_search
+from fme.engines import textures
 from fme.engines import face_match
 from fme.engines import models
 from fme.engines import timeutil
@@ -1141,6 +1142,72 @@ def _refuse_released_job():
     return None
 
 
+# What a picture's results are made from its decoded pixels -- and so made
+# wrong while the decoder was wrong. Hash matches, grades and notes are not.
+_DECODED_KINDS = ("similarity", "edit_fingerprints", "screening", "faces_*",
+                  "faces_scanned_*", "content_vectors_*")
+
+
+def _refresh_texture_renders(job_id: str) -> dict:
+    """Make again what was made from a texture by an older decoder.
+
+    A case keeps tiles, full-size previews and each picture's similarity,
+    faces, fingerprints and descriptions made when it was first looked at.
+    Until v2026.11.343 a tiled iOS app snapshot was decoded scrambled, and
+    all of that was made from the scrambled picture -- and is keyed by the
+    file's hash and path, which a better decoder does not change. Opening a
+    case made before then drops what came from its textures, once
+    (textures.DECODE_VERSION, kept in the case), and the gallery and the
+    next pass make them again.
+    """
+    case = _case_for(job_id)
+    if case is None:
+        return {}
+    try:
+        made = int(case.meta_value("texture_decode", "1") or 1)
+    except (ValueError, sqlite3.Error):
+        made = 1
+    if made >= textures.DECODE_VERSION:
+        return {}
+    with JOBS_LOCK:
+        job = JOBS.get(job_id) or {}
+        out_dir = job.get("out_dir", "")
+        found = [(f.get("rel_path", ""), f.get("sha256", "")) for f in job.get("files") or []
+                 if str(f.get("rel_path", "")).lower().endswith(".ktx")]
+    removed, kept = 0, []
+    for rel, digest in found:
+        for path in (_thumb_path(out_dir, rel),
+                     os.path.join(out_dir, "_previews", digest[:2], digest + ".jpg")
+                     if digest else ""):
+            if not path:
+                continue
+            try:
+                os.remove(path)
+                removed += 1
+            except FileNotFoundError:
+                pass
+            except OSError:
+                kept.append(path)          # held open, on Windows: try next open
+    try:
+        dropped = case.drop_derived([d for _, d in found], _DECODED_KINDS)
+        if not kept:
+            # Only once nothing the older decoder drew is left: a tile that
+            # could not be removed would otherwise be shown for good.
+            case.set_meta_value("texture_decode", textures.DECODE_VERSION)
+    except sqlite3.Error as exc:
+        print(f"[open] texture renders not refreshed: {exc}", flush=True)
+        return {}
+    if found:
+        print(f"[open] {len(found)} texture(s) decoded again: {removed} tile(s) "
+              f"and preview(s) and {dropped} result(s) made by the older decoder "
+              f"were dropped", flush=True)
+    if kept:
+        print(f"[open] {len(kept)} tile(s) or preview(s) could not be removed; "
+              f"tried again when the case is next opened", flush=True)
+    return {"textures": len(found), "files_removed": removed, "results_dropped": dropped,
+            "not_removed": len(kept)}
+
+
 def _open_case(out_dir: str, job_id: str) -> dict:
     """A finished case turned back into a job: what /api/cases/open answers.
     Progress goes to OPENING[job_id] when the page is polling for it."""
@@ -1176,6 +1243,7 @@ def _open_case(out_dir: str, job_id: str) -> dict:
         }
         LAST_JOB["id"] = job_id
     _release_older_copies(out_dir, job_id)
+    _refresh_texture_renders(job_id)
     # Bring back what earlier sessions worked out, so a reopened case is
     # where it was left rather than where it started.
     case = _case_for(job_id)
@@ -1320,6 +1388,33 @@ def _job_index(job_id: str, key: str = "rel_path") -> dict:
 
 def _job_record(job_id: str, rel_path: str):
     return _job_index(job_id, "rel_path").get(rel_path)
+
+
+def _evidence_name(path: str) -> str:
+    """The name a stored file had on the evidence, from the open case it is
+    in, or "". Asked by the texture decoder (textures.evidence_name): an
+    iPhone snapshot's @2x scale decides how its blocks are laid out, and the
+    stored name has lost the "@".
+    """
+    full = os.path.abspath(path)
+    with JOBS_LOCK:
+        jobs = [(jid, j.get("out_dir")) for jid, j in JOBS.items() if j.get("out_dir")]
+    for jid, out_dir in jobs:
+        root = os.path.abspath(out_dir)
+        try:
+            inside = os.path.commonpath([root, full]) == root and full != root
+        except ValueError:                 # another drive, on Windows
+            inside = False
+        if not inside:
+            continue
+        rel = os.path.relpath(full, root).replace(os.sep, "/")
+        record = _job_record(jid, rel)
+        if record and record.get("source_path"):
+            return record["source_path"]
+    return ""
+
+
+textures.evidence_name = _evidence_name
 
 
 # Display copies being made (/api/playable), by the copy's path. Made inside

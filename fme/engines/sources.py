@@ -291,11 +291,16 @@ def _archive_kind(archive) -> str:
 def _entry_info(entry) -> tuple:
     """(size, name, iso timestamp) for a zip or tar entry."""
     if hasattr(entry, "file_size"):          # zipfile.ZipInfo
-        when = ""
-        try:
-            when = _dt.datetime(*entry.date_time).isoformat()
-        except (ValueError, TypeError):
-            pass
+        # Info-ZIP's extended timestamp (0x5455) is UTC: an instant. Without
+        # it the DOS date is all there is, and a DOS date carries no zone, so
+        # it is kept as the reading it is (timeutil.settle files a zone-less
+        # value under recorded_times) and no instant is made from it.
+        when = _zip_utc_mtime(getattr(entry, "extra", b"") or b"")
+        if not when:
+            try:
+                when = _dt.datetime(*entry.date_time).isoformat()
+            except (ValueError, TypeError):
+                pass
         return entry.file_size, entry.filename, when
     when = ""                                 # tarfile.TarInfo
     try:
@@ -305,6 +310,25 @@ def _entry_info(entry) -> tuple:
     except (ValueError, OSError, OverflowError):
         pass
     return entry.size, entry.name, when
+
+
+def _zip_utc_mtime(extra: bytes) -> str:
+    """The modified time from a zip member's extended timestamp field, as
+    ISO 8601 UTC, or "" when there is none or it does not hold together."""
+    at = 0
+    while at + 4 <= len(extra):
+        hid, size = struct.unpack_from("<HH", extra, at)
+        body = extra[at + 4:at + 4 + size]
+        if len(body) < size:
+            return ""                          # the field runs off the end
+        if hid == 0x5455 and size >= 5 and body[0] & 1:
+            seconds = struct.unpack_from("<i", body, 1)[0]
+            try:
+                return _dt.datetime.fromtimestamp(seconds, _dt.timezone.utc).isoformat()
+            except (ValueError, OSError, OverflowError):
+                return ""
+        at += 4 + size
+    return ""
 
 
 def _entry_head(archive, entry, length: int):

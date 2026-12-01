@@ -4,6 +4,71 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.11.343 — iPhone app snapshots decoded the right way round; zip times read as the zip states them
+
+Compared against the other tool's 2026.5.9 (docs/AUDIT.md). Two of its
+changes applied to FME; both are now in.
+
+- **Tiled ASTC textures in Apple's AAPL KTX files** were drawn scrambled.
+  These are the app-switcher snapshots iOS takes of each app -- what was on
+  screen when the user left it. From iOS 16 on, their 4x4 ASTC blocks are
+  stored either in raster order or in tiles of 32x32 blocks, Z-ordered
+  inside each tile, on a surface padded to whole tiles plus one block; word
+  12 of the file's HEAD says which, and an `@2x` name swaps the bit order.
+  FME handed the tiled ones to the block decoder as stored. They are now
+  un-tiled first (`textures.aapl_astc44_raster`). A file whose length fits
+  neither layout is refused -- "not drawn rather than drawn wrong" -- rather
+  than drawn short as if whole. The evidence name is passed to the decoder,
+  so a copy stored under another name still takes its scale from the
+  original.
+- **Cases made before this release are corrected when opened.** A case
+  records which texture decoder made it (`texture_decode` in its meta
+  table). A case made by an older one has its textures' thumbnails and
+  previews deleted, to be made again, and the results made from their
+  pixels -- similar pictures, edit fingerprints, screening, face and
+  content descriptions -- dropped, to be made again when asked. Grades,
+  notes and hash matches are kept: they do not depend on the decode. It
+  happens once per case (`media_gui._refresh_texture_renders`).
+- **A zip member's time is an instant only when the zip says it is UTC.**
+  FME already kept a member's DOS date as a reading with no zone
+  (`recorded_times`), never an instant. It now also reads Info-ZIP's
+  extended timestamp field (0x5455), which most zip writers add and which
+  holds the modified time in UTC; when present, that is the member's
+  Modified time, like any file system's. qnxprobe's own exports write that
+  field only for an exFAT entry with a valid UTC offset, so a FAT member of
+  one still has no instant (`sources._zip_utc_mtime`).
+
+A review of these changes before release found three defects in them, all
+fixed:
+
+- **The @2x rule never fired on a real case.** The file system walk stores
+  `Snap@2x.ktx` as `recovered_..._Snap_2x.ktx` ("@" is replaced), and no
+  caller passed the evidence name, so every 2x snapshot would have kept a
+  scrambled picture. The texture renderer now asks the open case for the
+  name the file had on the evidence (`textures.evidence_name`, set to
+  `media_gui._evidence_name`), which reaches tiles, previews and every
+  picture feature, in old cases and new. A carved snapshot has no name and
+  is drawn in the 1x order: said in the manual's limits.
+- **A tile that could not be deleted** (held open, on Windows) was left in
+  place while the case was marked refreshed -- shown scrambled for good.
+  The case is now marked only once nothing the older decoder drew is left,
+  and tried again on the next open.
+- **A folder from before case.db existed** got a new case.db marked as made
+  by this decoder, though its tiles were drawn before. It is marked only
+  when the folder has no tiles or previews yet.
+
+Also fixed, found while running the browser tests for this release:
+**reopening a case showed broken tiles for a moment.** Since v2026.11.335,
+opening a case releases its earlier copies on the server, and a request
+naming a released copy is answered 410. The gallery still on screen was
+that earlier copy, and its lazy tiles kept loading while the open ran:
+each came back 410, as a broken tile and an error in the console. The
+browser test failed on that about two runs in five with paging on. Its
+loads are now stopped when an open begins (`stopTileLoads`), and the
+gallery is drawn again if the open fails. 0 of 8 runs failed after the fix.
+
+Tests: `tests/test_aapl_tiled_astc.py`, `tests/test_zip_member_times.py`.
+
 ## v2026.11.342 — Every file checked out exactly as committed, on Windows too
 
 FME had no `.gitattributes`, so Git on Windows -- the examiner's clone, and
