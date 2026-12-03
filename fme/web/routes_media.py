@@ -52,7 +52,7 @@ def api_output():
     size = (info or {}).get("size", 0)
     return jsonify({"ok": True, "path": _core.OUT_ROOT,
                     "space": output_space(_core.OUT_ROOT, size),
-                    "default": os.path.join(BASE_DIR, "media_out")})
+                    "default": DEFAULT_OUT_ROOT})
 
 
 @app.route("/api/files")
@@ -304,8 +304,9 @@ def api_thumb():
     cache_dir = os.path.join(out_dir, "thumbs", digest[:2])
     cached = os.path.join(cache_dir, digest + ".jpg")
     if os.path.isfile(cached):
-        return send_file(cached, mimetype="image/jpeg",
-                         max_age=86400, conditional=True)
+        sent = send_cached_jpeg(cached, max_age=86400)
+        if sent is not None:
+            return sent
 
     if not _make_thumb(out_dir, full, rel_path):
         # The original rather than a broken tile: a missing thumbnail is a
@@ -319,8 +320,11 @@ def api_thumb():
                                   status=404)
         return send_file(full, conditional=True)
 
-    return send_file(cached, mimetype="image/jpeg", max_age=86400,
-                     conditional=True)
+    sent = send_cached_jpeg(cached, max_age=86400)
+    if sent is None:
+        return error_response(FileNotFoundError("No picture to show for this file"),
+                              status=404)
+    return sent
 
 
 @app.route("/api/preview")
@@ -346,7 +350,9 @@ def api_preview():
     cache_dir = os.path.join(job["out_dir"], "_previews", digest[:2])
     cached = os.path.join(cache_dir, digest + ".jpg")
     if os.path.isfile(cached):
-        return send_file(cached, mimetype="image/jpeg")
+        sent = send_cached_jpeg(cached)
+        if sent is not None:
+            return sent
 
     if not imaging.PILLOW:
         return error_response(RuntimeError(
@@ -363,7 +369,10 @@ def api_preview():
         return error_response(ValueError(
             f"Could not render this file: {type(exc).__name__}. "
             f"Open with… hands it to a native application."))
-    return send_file(cached, mimetype="image/jpeg")
+    sent = send_cached_jpeg(cached)
+    if sent is None:
+        return error_response(FileNotFoundError("Could not render this file"), status=404)
+    return sent
 
 
 @app.route("/api/storyboard")
@@ -420,8 +429,10 @@ def api_frame():
         return error_response(FileNotFoundError("No such frame"), status=404)
     # Made once and never changed (a set is renamed into place whole), so the
     # browser may keep it: scrubbing back over a tile asked again each time.
-    return send_file(frames[index], mimetype="image/jpeg", max_age=86400,
-                     conditional=True)
+    sent = send_cached_jpeg(frames[index], max_age=86400)
+    if sent is None:
+        return error_response(FileNotFoundError("No such frame"), status=404)
+    return sent
 
 
 @app.route("/api/poster")
@@ -443,9 +454,15 @@ def api_poster():
     if not digest or (record or {}).get("category") != "video":
         return error_response(KeyError("Unknown video"), status=404)
     frames = video_frames.existing(out_dir, digest)
-    if frames:
-        return send_file(frames[0], mimetype="image/jpeg", max_age=86400,
-                         conditional=True)
+    sent = send_cached_jpeg(frames[0], max_age=86400) if frames else None
+    if sent is not None:
+        return sent
+    if _no_frames(job_id, rel):
+        # Tried and nothing came of it: a picture that says so, which the
+        # tile shows and stops asking (never cached -- a later open retries).
+        response = Response(NO_PREVIEW_SVG, mimetype="image/svg+xml")
+        response.headers["Cache-Control"] = "no-store"
+        return response
     _prefill_ahead(job_id, [rel], replace=False)
     response = jsonify({"ok": False, "pending": True})
     response.status_code = 404

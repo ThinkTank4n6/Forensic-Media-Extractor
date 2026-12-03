@@ -343,7 +343,7 @@ def import_media(vic_path: str, out_dir: str, *, files_root: str = "",
             clean = os.path.basename(rel).rsplit(".", 1)[0][:50]
             rec = out.store(
                 _file_chunks(full), category=category, ext=ext or "bin",
-                stem=f"recovered_{out.next_index():04d}_vic_{clean}",
+                stem=f"vic_{out.next_index():04d}_{clean}",
                 engine="projectvic",
                 source_path=mf.get("FilePath") or rel,
                 inode="", fs_type="", partition="",

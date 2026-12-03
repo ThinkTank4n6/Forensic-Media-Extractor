@@ -99,9 +99,13 @@ let caps = null;
       }
       caps_el.textContent = text;
     }
+    // Only what this machine cannot read at all. Without The Sleuth Kit or
+    // libewf the vendored readers read NTFS, exFAT, HFS+, APFS and .E01,
+    // and the page still said to install them (v2026.11.346).
+    const vendored = Boolean((caps.vendor_fs || {}).available);
     const missing = [];
-    if (!caps.pytsk3) missing.push("pytsk3 for exFAT/NTFS/HFS+/APFS");
-    if (!caps.pyewf) missing.push("libewf-python for .E01");
+    if (!caps.pytsk3 && !vendored) missing.push("pytsk3 for exFAT/NTFS/HFS+/APFS");
+    if (!caps.containers.some(c => c.includes(".E01"))) missing.push("libewf-python for .E01");
     $("containers").innerHTML = "Containers: " + esc(caps.containers.join(", ")) +
       (missing.length ? "<br>Install " + esc(missing.join(" and ")) + " to add the rest." : "");
     if (caps.default_path) $("path").value = caps.default_path;
@@ -280,6 +284,7 @@ $("btn-change").addEventListener("click", async () => {
 function setActive(path, info) {
   activePath = path;
   const on = Boolean(path);
+  if (on) clearHint();
   $("btn-use").style.display = "none";
   $("btn-change").style.display = on ? "inline-block" : "none";
   $("btn-load").style.display = on ? "none" : "inline-block";
@@ -542,6 +547,7 @@ refreshActiveSignatures();
 
 // ---- run ----------------------------------------------------------------
 $("btn-start").addEventListener("click", async () => {
+  clearHint();
   const path = activePath || $("path").value.trim();
   $("err").textContent = "";
   if (!activePath) {
@@ -746,7 +752,8 @@ async function poll() {
     // A finished run sends its whole list: that replaces what was built up.
     files = takeFiles(d, []);
     liveFor = null;
-    $("status").textContent = (d.status === "canceled" ? "canceled — " : "done — ")
+    $("status").textContent = (d.summary && d.summary.source_unavailable ? "stopped — "
+      : d.status === "canceled" ? "canceled — " : "done — ")
       + `${caseSize()} file(s) recovered`;
     showFinished(d.status, d.summary, caseSize());
     showSummary(d.summary, d.status);
@@ -816,8 +823,14 @@ function showFinished(status, s, count) {
   // "Finished" with evidence missing.
   const lost = s ? (s.write_failed || 0) + (s.read_failed || 0) : 0;
   const stopped = s && s.output_failure;
+  const gone = s && s.source_unavailable;
   box.innerHTML =
-    (stopped
+    (gone
+      ? `✗ <strong>Stopped — the evidence could not be read any more</strong> ` +
+        `(${esc(s.source_unavailable)}). This case is INCOMPLETE: keeping ${count} ` +
+        `file(s). The drive holding the evidence dropped or went to sleep. Reconnect ` +
+        `it, check it opens in Explorer, and run the image again.`
+      : stopped
       ? `✗ <strong>Stopped — the output failed</strong> (${esc(s.output_failure)}). ` +
         `This case is INCOMPLETE: keeping ${count} file(s); free space or pick ` +
         `another output folder, then resume.`
@@ -913,6 +926,7 @@ function showSummary(s, status) {
 // summary shrinks to a line, and the details pane is kept on the right from
 // the start, so picking the first file does not reflow every tile.
 function enterReview(source) {
+  clearHint();
   document.body.classList.add("reviewing");
   document.body.classList.remove("show-settings", "show-panels");
   $("review-settings").setAttribute("aria-expanded", "false");
@@ -2015,7 +2029,9 @@ function wireScrub(container) {
     // tile is still on the page, until the tile maker has got to it.
     let tries = 0;
     poster.addEventListener("load", () => { poster.dataset.loaded = "1"; });
-    poster.addEventListener("error", () => {
+    // Loaded from the cache before this listener was attached.
+    if (poster.complete && poster.naturalWidth > 0) poster.dataset.loaded = "1";
+    const askAgain = () => {
       if (!poster.isConnected || tries >= 30) return;
       tries++;
       const ready = framesReady.get(poster.dataset.poster);
@@ -2028,7 +2044,11 @@ function wireScrub(container) {
             `${encodeURIComponent(poster.dataset.poster)}&try=${tries}`);
         }
       }, Math.min(6000, 1500 * tries));
-    });
+    };
+    poster.addEventListener("error", askAgain);
+    // Failed -- "not made yet" -- before this listener was attached: it was
+    // never asked again, and the tile stayed empty for good (v2026.11.346).
+    if (poster.complete && poster.naturalWidth === 0 && poster.getAttribute("src")) askAgain();
   });
 
   // The details pane keeps a real <video> -- there is one of them, it has
@@ -2317,7 +2337,11 @@ function drawGallery(list, total) {
         // on the way out.
         // The poster is the clip's first scrub frame, made ahead by the
         // server (/api/poster); until it is made the tile asks again.
-        thumb = `<img class="poster" alt="${esc(f.name)}" loading="lazy" ` +
+        // A placeholder under the poster until it is made: the image itself
+        // is hidden until it has loaded, or the browser drew a broken-image
+        // icon and the file name as a link (v2026.11.346).
+        thumb = `<span class="ph vidph">video</span>` +
+                `<img class="poster" alt="${esc(f.name)}" loading="lazy" ` +
                 `data-poster="${esc(f.rel_path)}" src="/api/poster?job=${jobId}` +
                 `&file=${encodeURIComponent(f.rel_path)}">` +
                 `<span class="vidmark">▶</span>` +
@@ -2333,20 +2357,21 @@ function drawGallery(list, total) {
         ${graded ? `<div class="catstrip${auto ? " auto" : ""}" ` +
                    `title="${esc(cat.name)}${auto ? " — set by a hash set, " +
                    "not by an examiner" : ""}"></div>` : ""}
-        <a class="thumb" href="#" data-details="${esc(f.rel_path)}">${thumb}</a>
+        <div class="thumbwrap">
+          <a class="thumb" href="#" data-details="${esc(f.rel_path)}">${thumb}</a>
+          <div class="acts">
+            <button class="secondary tiny" data-open="${esc(f.rel_path)}" title="Open with… another program on this machine">Open…</button>
+            <button class="secondary tiny" data-reveal="${esc(f.rel_path)}" title="Show in folder: opens the folder holding this file, with the file selected">Folder</button>
+            <a class="tiny" href="${url(f, 1)}" data-save="${esc(f.name)}" title="Save a copy">Save…</a>
+          </div>
+        </div>
         <div class="meta">
-          <div class="nm">${esc(f.name)}</div>
+          <div class="nm" title="Stored as ${esc(f.name)}">${esc(shownName(f))}</div>
           <div class="sub">
             <span>${esc(f.size_human)}</span>
-            <span>${f.deleted ? '<span class="tag del">deleted</span> ' : ""}
-                  ${f.engine === "carve" ? '<span class="tag carve">carved</span>' : ""}</span>
+            <span>${foundTags(f)}</span>
           </div>
           ${flagTags(f)}
-          <div class="acts">
-            <button class="secondary tiny" data-open="${esc(f.rel_path)}">Open with…</button>
-            <button class="secondary tiny" data-reveal="${esc(f.rel_path)}" title="Opens the folder holding this file, with the file selected">Show in folder</button>
-            <a class="tiny" href="${url(f, 1)}" data-save="${esc(f.name)}">Save…</a>
-          </div>
         </div></div>`;
     }).join("");
     wireFileActions($("gallery"));
@@ -2488,6 +2513,20 @@ $("btn-details").classList.add("active");
 document.addEventListener("error", e => {
   const t = e.target;
   if (t && t.tagName === "IMG" && t.classList.contains("locator")) t.remove();
+  // A tile the server could not read at that moment (503: on Windows, the
+  // tile maker was renaming a fresh copy over it) is asked for again, twice,
+  // rather than left broken (v2026.11.344).
+  const src = t && t.tagName === "IMG" ? (t.getAttribute("src") || "") : "";
+  if (src.includes("/api/thumb?")) {
+    const tries = Number(t.dataset.tries || 0);
+    if (tries < 2) {
+      t.dataset.tries = String(tries + 1);
+      setTimeout(() => {
+        if (t.isConnected && t.getAttribute("src") === src)
+          t.setAttribute("src", src.replace(/&again=\d+$/, "") + `&again=${tries + 1}`);
+      }, 700 * (tries + 1));
+    }
+  }
 }, true);
 
 function row(label, value, mono) {
@@ -2741,6 +2780,10 @@ let page = 0;
 
 function applyTileSize(px) {
   $("gallery").style.setProperty("--tile", px + "px");
+  // Too small a tile for its buttons to lie over the foot of the picture
+  // without covering the part that is clicked to pick it: the details pane
+  // has the same three (v2026.11.346).
+  $("gallery").classList.toggle("small-tiles", Number(px) < 160);
   remember("tile", px);
 }
 $("tile-size").addEventListener("input", () => applyTileSize($("tile-size").value));
@@ -3949,7 +3992,7 @@ function ribbonDefinition() {
         {label: "Open case", glyph: "▤", tip: "Opens a case already processed. Nothing is carved or hashed again — its manifest and your gradings are read back.", go: () => showTab("cases"),
          on: () => workspace === "cases"},
         {label: "Back to the case", glyph: "▣", tip: "Returns to the gallery you were working in.", go: () => showTab("review"),
-         needs: haveCase, on: () => workspace === "review"},
+         needs: haveCase, on: () => haveCase && workspace === "review"},
         {label: "Save case", glyph: "💾", tip: "Writes a snapshot of the case now. Every grading is already saved as you make it; this is a marker you can return to.", go: saveCase, needs: haveCase},
         {label: "Close case", glyph: "⏏", tip: "Saves the case and returns to the list. Your decisions are on disk either way.", go: closeCase, needs: haveCase},
         // The drive back, without closing the program.
@@ -4013,7 +4056,7 @@ function ribbonDefinition() {
         // First, and on every tab that leads away from it: going to the
         // hash store should not mean opening the case again to get back.
         {label: "Back to the case", glyph: "▣", tip: "Returns to the gallery you were working in.", go: () => showTab("review"),
-         needs: haveCase, on: () => workspace === "review"},
+         needs: haveCase, on: () => haveCase && workspace === "review"},
         {label: "Save case", glyph: "💾", tip: "Writes a snapshot of the case now. Every grading is already saved as you make it; this is a marker you can return to.", go: saveCase, needs: haveCase},
         {label: "Refresh", glyph: "↻", tip: "Reads the case from disk again, picking up anything another window or another examiner has changed.", go: async () => {
           await loadCase(); render(); toast("Case reloaded from disk.");
@@ -4046,7 +4089,7 @@ function ribbonDefinition() {
     "case data": [
       {name: "Bring in", items: [
         {label: "Back to the case", glyph: "▣", tip: "Returns to the gallery you were working in.", go: () => showTab("review"),
-         needs: haveCase, on: () => workspace === "review"},
+         needs: haveCase, on: () => haveCase && workspace === "review"},
         {label: "New extraction", glyph: "✛", tip: "Starts a new run: choose the image, folder or phone extraction to read, then press Load / Inspect.", go: newExtraction},
         {label: "Open a case", glyph: "▤", tip: "Opens a case already processed. Nothing is carved or hashed again — its manifest and your gradings are read back.", go: () => showTab("cases")},
         {label: "Find moved cases", glyph: "⌖", tip: "Searches a folder for cases whose output has been moved, and points the list at where they are now.", go: () => {
@@ -4406,7 +4449,7 @@ function newExtraction() {
     box.scrollIntoView({block: "center"});
     box.focus();
   }
-  toast("Choose the image or folder to read, then press Load / Inspect.");
+  toast("Choose the image or folder to read, then press Load / Inspect.", false, {hint: true});
 }
 
 async function closeCase() {
@@ -4645,7 +4688,58 @@ function hideScreen(on) {
 }
 
 const toastHistory = [];
-function toast(message, bad) {
+// A hint is advice for the screen it was given on -- "choose the image,
+// then press Load / Inspect" -- and goes once that is done. It stayed on
+// screen through the run and into the review, naming a button that had
+// become "Change" (v2026.11.346). Anything else stays its 15 seconds.
+// A tile is labeled with the file's own name -- the one it had on the
+// evidence -- not the name it is stored under (file_0012_p2_4471_...), which
+// is in its tooltip and the details. A carved or embedded file has no name
+// of its own and keeps the stored one (v2026.11.346).
+function shownName(f) {
+  const src = String(f.source_path || "");
+  if (!src || src.includes("::") || f.engine === "carve") return f.name;
+  return src.split(/[\\/]/).pop() || f.name;
+}
+
+// How a file was found, as the tile's badge: a live file needs none.
+function foundTags(f) {
+  const tags = [];
+  if (f.deleted) tags.push('<span class="tag del">deleted</span>');
+  const how = String(f.engine || "").split("+")[0];
+  if (how === "carve") tags.push('<span class="tag carve">carved</span>');
+  else if (how === "embedded") tags.push('<span class="tag carve">embedded</span>');
+  else if (how === "database") tags.push('<span class="tag carve">database</span>');
+  return tags.join(" ");
+}
+
+function clearHint() {
+  const bar = $("toast");
+  if (bar && bar.dataset.hint === "1") {
+    bar.style.display = "none";
+    bar.dataset.hint = "";
+  }
+}
+
+// The panels are sized to what is left below the title bar and the ribbon.
+// They were sized as if 58 pixels sat above them; the two take about 140, so
+// at the top of the page every panel ran some 80 pixels past the window --
+// Start, at the foot of the settings, and the gallery's last row out of
+// sight until the page itself was scrolled (v2026.11.346). Measured, and
+// measured again whenever the ribbon changes height.
+function fitPanels() {
+  const wrap = $("wrap");
+  if (!wrap) return;
+  const top = Math.max(58, Math.round(wrap.getBoundingClientRect().top + window.scrollY));
+  document.documentElement.style.setProperty("--chrome-top", `${top}px`);
+}
+window.addEventListener("resize", fitPanels);
+try {
+  new ResizeObserver(fitPanels).observe(document.querySelector(".ribbon") || document.body);
+} catch (e) { /* an old browser keeps the fixed size */ }
+fitPanels();
+
+function toast(message, bad, opts) {
   // A line that can be read from any tab. The exports used to write where
   // they finished into the extraction panel, which is hidden while you are
   // on another tab -- so a finished export looked like nothing happening.
@@ -4654,6 +4748,7 @@ function toast(message, bad) {
   const bar = $("toast");
   if (!bar) return;
   bar.className = "toast" + (bad ? " bad" : "");
+  bar.dataset.hint = opts && opts.hint ? "1" : "";
   $("toast-text").innerHTML = message;
   bar.style.display = "flex";
   toastHistory.unshift({at: new Date(), html: message, bad: !!bad});
@@ -6548,7 +6643,7 @@ $("store-scan").addEventListener("click", async () => {
     // than replacing it (v2026.11.337): since the server checks a run as it
     // ends, this one answers at once, and "done — N file(s) recovered" was
     // gone before anyone could read it.
-    const afterRun = storeCheckAuto && /^(done|canceled) — /.test($("status").textContent)
+    const afterRun = storeCheckAuto && /^(done|canceled|stopped) — /.test($("status").textContent)
       ? $("status").textContent.split(" · Store check")[0] : "";
     storeCheckAuto = false;
     let state = await api("/api/store/scan", {

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import itertools
 import re
+import time
 import struct
 from typing import Callable, Iterator, Optional, Sequence
 from fme.engines import ntfs_mft
@@ -46,7 +47,7 @@ from fme.engines.output import (  # noqa: E402,F401
     is_animated,
 )
 from fme.engines.engine_common import (  # noqa: F401
-    LOG, _check_cancel,
+    LOG, SourceUnavailable, _check_cancel, unreachable_source,
 )
 from fme.engines.signatures import (  # noqa: F401
     MAX_SIG_SPAN,
@@ -125,9 +126,25 @@ def run_vendor_fs(image_path: str, out: OutputManager, args, stats: dict,
         LOG.info("Reading %d volume(s) the main engine cannot: %s",
                  len(extra), ", ".join(sorted({v["kind"] for v in extra})))
     found = [0]
+    answered = [float("-inf")]          # when the evidence last answered
+
+    def source_check(reason) -> None:
+        # A read that failed may be the evidence going away -- a USB drive
+        # that dropped. This walk read on, file after failing file, to the
+        # end of the volume, and the phase reported success (v2026.11.345).
+        # Asked at most every few seconds while the evidence answers.
+        if time.monotonic() - answered[0] <= 5:
+            return
+        gone = unreachable_source(image_path)
+        if gone:
+            raise SourceUnavailable(f"{gone} (while reading {record_path[0]}: {reason})")
+        answered[0] = time.monotonic()
+
+    record_path = [""]
 
     def take(record):
         _check_cancel(cancel_cb)
+        record_path[0] = record.get("path", "")
         if not getattr(args, "include_system", False) and is_fs_metadata(record["path"]):
             return
         vgot: dict = {}
@@ -145,6 +162,7 @@ def run_vendor_fs(image_path: str, out: OutputManager, args, stats: dict,
             # not counted, in no report (v2026.11.315, found against a
             # volume macOS wrote). Counted now, with the reader's reason.
             if int(record.get("size") or 0) and vgot.get("error"):
+                source_check(vgot["error"])
                 stats["vendor_unread_files"] = stats.get("vendor_unread_files", 0) + 1
                 listed = stats.setdefault("vendor_unread_examples", [])
                 if len(listed) < VENDOR_UNREAD_LISTED:
@@ -165,14 +183,16 @@ def run_vendor_fs(image_path: str, out: OutputManager, args, stats: dict,
         clean = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:60].rsplit(".", 1)[0]
         stored = out.store(
             body(), category=category, ext=ext or "bin",
-            stem=f"recovered_{out.next_index():04d}_{clean}",
+            stem=f"file_{out.next_index():04d}_{clean}",
             engine="vendor-fs", source_path=record["path"],
             inode=record.get("inode", ""),
             fs_type=record.get("kind", "").upper(),
             partition=record.get("volume", ""), signature="filesystem",
-            mtime=_vendor_time(record.get("mtime")),
+            **_vendor_dates(record),
             after_read=_short_after_read(int(record.get("size") or 0), "",
                                          vgot, stats))
+        if vgot.get("error"):
+            source_check(vgot["error"])
         if stored:
             found[0] += 1
             stats["vendor_files"] = stats.get("vendor_files", 0) + 1
@@ -218,6 +238,37 @@ def run_vendor_fs(image_path: str, out: OutputManager, args, stats: dict,
             "label": volume.get("label", ""),
             "partition": volume.get("name", "")})
     return found[0]
+
+
+_VENDOR_FIELDS = (("modified", "mtime"), ("accessed", "atime"),
+                  ("changed", "ctime"), ("created", "crtime"))
+
+
+def _vendor_dates(record) -> dict:
+    """The four dates of a file the vendored reader walked, as store() takes
+    them: instants as ISO 8601 UTC, readings with no zone as the text the
+    volume holds (timeutil.settle files those under recorded_times).
+
+    An exFAT reading with a valid UTC offset beside it is an instant: the
+    reading at that offset. A FAT one has no zone and stays a reading.
+    """
+    dates = {"mtime": _vendor_time(record.get("mtime"))}
+    for key, field in _VENDOR_FIELDS:
+        value = (record.get("times") or {}).get(key)
+        if isinstance(value, (tuple, list)) and value and value[0] is not None:
+            # (seconds, nanoseconds). A stored 0 is kept as the reader gives
+            # it only when it is not the "unset" an empty field means.
+            if value[0] or (len(value) > 1 and value[1]):
+                dates[field] = _vendor_time(int(value[0]))
+    readings = record.get("readings") or {}
+    for key, field in _VENDOR_FIELDS:
+        text = readings.get(key) or (readings.get("accessed date")
+                                     if key == "accessed" else "")
+        if not text or dates.get(field):
+            continue
+        offset = readings.get(f"{key} utc offset") or ""
+        dates[field] = (str(text).replace(" ", "T", 1) + offset) if offset else str(text)
+    return {k: v for k, v in dates.items() if v}
 
 
 def _vendor_time(value) -> str:
@@ -314,11 +365,11 @@ def run_mft_recovery(reader, out: OutputManager, args, stats: dict,
 
             def mft_after_read(size, record=record, how=how):
                 return {"note": _mft_note(record, how, stats)}
-            clean = re.sub(r"[^A-Za-z0-9._-]", "_", record["name"])[:60]
+            clean = re.sub(r"[^A-Za-z0-9._-]", "_", record["name"])[:60].rsplit(".", 1)[0]
             stored = out.store(
                 chunks if chunks is not None else iter([payload]),
                 category=category, ext=ext or "bin",
-                stem=f"recovered_{out.next_index():04d}_mft_{clean or 'file'}",
+                stem=f"deleted_{out.next_index():04d}_mft_{clean or 'file'}",
                 engine="mft", source_path=path, inode=str(record["number"]),
                 fs_type="NTFS", partition=label, deleted=True,
                 signature=f"mft:{how.replace(' ', '-')}", note=note,
@@ -491,7 +542,7 @@ def run_fat_deleted_recovery(reader, out: OutputManager, args, stats: dict,
             if lost_first and path_shown.endswith(entry.name):
                 path_shown = path_shown[:-len(entry.name)] + shown
 
-            clean = re.sub(r"[^A-Za-z0-9._-]", "_", shown)[:60]
+            clean = re.sub(r"[^A-Za-z0-9._-]", "_", shown)[:60].rsplit(".", 1)[0]
             fat_deleted_note = ("recovered from a deleted directory entry, which kept "
                       "the name, the first cluster and the size; the content "
                       "was read from clusters the file system had released, "
@@ -511,7 +562,7 @@ def run_fat_deleted_recovery(reader, out: OutputManager, args, stats: dict,
                          else ""))
             stored = out.store(
                 iter([payload]), category=category, ext=ext or "bin",
-                stem=f"recovered_{out.next_index():04d}_fat_{clean or 'file'}",
+                stem=f"deleted_{out.next_index():04d}_fat_{clean or 'file'}",
                 engine="fat-deleted", source_path=path_shown,
                 inode="", fs_type=volume.bs.fat_type, partition=label, deleted=True,
                 signature="fat:deleted-entry", note=fat_deleted_note,
@@ -617,11 +668,11 @@ def run_exfat_deleted_recovery(image_path: str, out: "OutputManager", args,
                 folder = folders.get(entry.parent)
                 shown = (f"{folder.rstrip('/')}/{entry.name}" if folder is not None
                          else f"(folder at cluster {entry.parent})/{entry.name}")
-                clean = re.sub(r"[^A-Za-z0-9._-]", "_", entry.name)[:60]
+                clean = re.sub(r"[^A-Za-z0-9._-]", "_", entry.name)[:60].rsplit(".", 1)[0]
                 times = entry.times or {}
                 stored = out.store(
                     iter([payload]), category=category, ext=ext or "bin",
-                    stem=f"recovered_{out.next_index():04d}_exfat_{clean or 'file'}",
+                    stem=f"deleted_{out.next_index():04d}_exfat_{clean or 'file'}",
                     engine="exfat-deleted", source_path=shown, inode="",
                     fs_type="exfat", partition=label, deleted=True,
                     signature="exfat:deleted-entry",

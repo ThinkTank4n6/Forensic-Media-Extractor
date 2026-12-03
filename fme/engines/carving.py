@@ -48,7 +48,7 @@ from fme.engines.output import (  # noqa: E402,F401
     is_animated,
 )
 from fme.engines.engine_common import (  # noqa: F401
-    Canceled, LOG, MIB, _check_cancel,
+    Canceled, LOG, MIB, SourceUnavailable, _check_cancel, unreachable_source,
 )
 from fme.engines.image_readers import (  # noqa: F401
     ImageReader, human, open_image,
@@ -337,7 +337,7 @@ def _store_carved(reader, out, args, stats, signatures, rec: dict,
         _payload_chunks(reader, rec["start"], rec["length"], rec.get("encoding"),
                         got=got),
         category=rec["category"], ext=rec["ext"],
-        stem=f"recovered_{out.next_index():04d}_{rec['start']}",
+        stem=f"carved_{out.next_index():04d}_{rec['start']}",
         engine="carve", offset=rec["start"], signature=rec["signature"],
         bounded=rec.get("bounded", ""), extent=rec["length"],
         fs_type="", partition=getattr(args, "carve_partition", ""),
@@ -927,6 +927,14 @@ def _carve_stripes(args, tasks, workers, custom_specs, stats, on_stripe,
         remaining = [task for task in remaining if task not in finished_tasks]
         if not remaining:
             return [], why
+        # Workers that died or stalled may simply have lost the evidence: a
+        # USB or network drive that dropped gave "The device is not ready"
+        # in every worker's start, and the pool was retried with 8, 4, then
+        # 2 workers and blamed on memory (v2026.11.344).
+        gone = unreachable_source(args.image)
+        if gone:
+            why["source_gone"] = gone
+            break
         if attempt > WORKER_RETRIES:
             break
         if broken is not None:
@@ -1098,6 +1106,10 @@ def _parallel_carve_body(reader, out, args, stats, progress_cb, cancel_cb,
             f"{len(missed)} stripe(s) of the image could not be carved "
             f"({gaps}{', ...' if len(missed) > 5 else ''}); files found "
             f"elsewhere were kept")
+        if why.get("source_gone"):
+            raise SourceUnavailable(
+                f"{why['source_gone']} -- the carve stopped with "
+                f"{len(missed)} stripe(s) of the image not carved")
         if why["stalls"] and why["stalls"] >= why["deaths"]:
             # Stuck, not dead: running out of memory is not the likely
             # reason, and telling the examiner it was sent them the wrong way.

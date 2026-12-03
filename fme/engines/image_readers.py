@@ -19,7 +19,7 @@ import sys
 from typing import Callable, Iterator, Optional, Sequence
 from fme.engines import vendor_fs
 from fme.engines.engine_common import (  # noqa: F401
-    LOG, pyewf, pyvmdk,
+    LOG, SourceUnavailable, pyewf, pyvmdk,
 )
 
 
@@ -185,6 +185,19 @@ class RawImageReader(ImageReader):
                 pass
 
 
+# ERROR_NOT_READY, ERROR_BAD_UNIT, ERROR_DEV_NOT_EXIST, ERROR_DEVICE_NOT_CONNECTED,
+# ERROR_NO_MEDIA_IN_DRIVE; and ENODEV, ENXIO, ENOMEDIUM.
+_GONE_WINERROR = {21, 20, 55, 1167, 1112}
+_GONE_ERRNO = {19, 6, 123}
+
+
+def _device_gone(exc: OSError) -> bool:
+    """Whether a failed read says the device is not there, rather than that
+    a sector of it could not be read."""
+    return (getattr(exc, "winerror", None) in _GONE_WINERROR
+            or getattr(exc, "errno", None) in _GONE_ERRNO)
+
+
 class DeviceReader(ImageReader):
     r"""A live block device: a plugged-in USB stick, a write-blocked disk, a
     physical drive on Windows.
@@ -313,6 +326,13 @@ class DeviceReader(ImageReader):
         try:
             raw = self._read_span(start, end - start)
         except OSError as exc:
+            # A device that is no longer there is not a bad sector: read
+            # sector by sector it zero-filled the rest of the disk, slowly,
+            # and the run finished on zeros (v2026.11.345). The codes for
+            # "gone" -- Windows' not ready / not connected / no such device,
+            # and the POSIX equivalents -- stop the run instead.
+            if _device_gone(exc):
+                raise SourceUnavailable(f"{self.path}: {exc.strerror or exc}") from exc
             # A failed read used to return nothing for the whole request --
             # megabytes, for the carve -- logged at debug level only, and the
             # carve took the empty answer as the end of the image. Now the

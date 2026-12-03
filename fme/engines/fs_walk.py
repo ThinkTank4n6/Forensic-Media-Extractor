@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import itertools
 import re
+import time
 import struct
 from typing import Callable, Iterator, Optional, Sequence
 from fme.engines.output import (  # noqa: E402,F401
@@ -44,7 +45,7 @@ from fme.engines.output import (  # noqa: E402,F401
     is_animated,
 )
 from fme.engines.engine_common import (  # noqa: F401
-    Canceled, GIB, LOG, MIB,
+    Canceled, GIB, LOG, MIB, SourceUnavailable, unreachable_source,
     WALK_DEPTH_LIMIT, _check_cancel, _too_deep, db_extract,
     fat32_core, pytsk3,
 )
@@ -223,10 +224,14 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                     scan_inside: bool = False,
                     max_inside_size: int = 256 * MIB,
                     db_freespace: bool = True,
-                    max_db_size: int = 4 * GIB, reader=None) -> None:
+                    max_db_size: int = 4 * GIB, reader=None,
+                    source_path: str = "") -> None:
+    # `source_path`, the evidence's file: asked, when a file cannot be read,
+    # whether the evidence itself has gone (SourceUnavailable).
     # `reader`, the image TSK reads through: asked whether a file's bytes
     # included sectors a failing device zero-filled (_zero_after_read).
     visited: set = set()
+    source_seen = [float("-inf")]     # when the evidence last answered
 
     def recurse(directory, path: str, depth: int) -> None:
         if depth > WALK_DEPTH_LIMIT:
@@ -331,6 +336,18 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                 try:
                     head = entry.read_random(0, min(meta.size, MAX_SIG_SPAN))
                 except (OSError, IOError, RuntimeError) as exc:
+                    # A drive that dropped fails every file from here on, each
+                    # "not examined" -- the rest of the volume passed over one
+                    # warning at a time. If the evidence is gone, stop
+                    # (v2026.11.344).
+                    # Asked at most every few seconds while the evidence
+                    # answers: a damaged disk that is still there can fail
+                    # thousands of files, and each ask opens every segment.
+                    if source_path and time.monotonic() - source_seen[0] > 5:
+                        gone = unreachable_source(source_path)
+                        if gone:
+                            raise SourceUnavailable(gone) from exc
+                        source_seen[0] = time.monotonic()
                     # Nothing of it read, so not known to be media or not --
                     # counted, where it was a bare `continue`.
                     stats["fs_unreadable_files"] = stats.get(
@@ -370,10 +387,12 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                 by_magic = magic_matched(head, signatures)
 
                 clean = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:60].rsplit(".", 1)[0]
-                stem = (f"recovered_{out.next_index():04d}_{part_label}_"
-                        f"{meta.addr}_{clean}")
-                if deleted:
-                    stem = "deleted_" + stem
+                # The name says how the file was found: "file_" an entry the
+                # file system lists, "deleted_" one it released. Every file
+                # was "recovered_", so an allocated photo looked carved or
+                # deleted to the examiner reading its name (v2026.11.345).
+                stem = (f"{'deleted' if deleted else 'file'}_{out.next_index():04d}_"
+                        f"{part_label}_{meta.addr}_{clean}")
 
                 fs_note = ("" if by_magic else
                            "classified by file name; the header did not match a "
@@ -742,6 +761,7 @@ def run_fs_engine(reader: ImageReader, out: OutputManager, args, stats: dict,
                     db_freespace=getattr(args, "db_freespace", True),
                     max_db_size=getattr(args, "max_db_size", 4 * GIB),
                     reader=reader,
+                    source_path=getattr(args, "image", "") or "",
                 )
         else:
             LOG.info("No recognized file system at offset %d (%s)", offset, label)
@@ -940,9 +960,8 @@ def _fat32_walk(fs, part_label: str, args, out: OutputManager, stats: dict,
                         deleted=entry.is_deleted)
                 continue
             clean = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:60].rsplit(".", 1)[0]
-            stem = f"recovered_{out.next_index():04d}_{entry.first_cluster}_{clean}"
-            if entry.is_deleted:
-                stem = "deleted_" + stem
+            stem = (f"{'deleted' if entry.is_deleted else 'file'}_"
+                    f"{out.next_index():04d}_{entry.first_cluster}_{clean}")
             fat_note = ("deleted entry, read contiguously from first cluster"
                         + overwrite_note + CONTENT_UNVERIFIED
                         if entry.is_deleted

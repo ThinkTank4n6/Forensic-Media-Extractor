@@ -42,6 +42,8 @@ import re
 import os
 import shutil
 import sqlite3
+import contextlib
+import glob
 import subprocess
 import sys
 import collections
@@ -64,6 +66,7 @@ from fme.review import regions
 from fme.review import hashstore
 from fme.review import remotestore
 from fme.review import settings
+from fme import sqlite_uri
 from fme.review import registry
 from fme.review import savedset
 from fme.web import manual
@@ -145,10 +148,140 @@ def _bundle_dir() -> str:
 
 
 BASE_DIR = _app_dir()
+
+
+def _state_dir() -> str:
+    """Where the program's own state is kept: the case list and the default
+    hash store.
+
+    Frozen, that was the folder holding the .exe -- and each release is
+    extracted to a folder of its own, so every upgrade opened an empty case
+    list and, unless a store path was set, an empty hash store, the old ones
+    left behind in the previous release's folder (v2026.11.346). It is now
+    kept per Windows account beside the settings, which already survived an
+    upgrade. FME_DATA_DIR still wins; from source it is the working folder.
+    """
+    if os.environ.get("FME_DATA_DIR", "").strip():
+        return BASE_DIR
+    if getattr(sys, "frozen", False):
+        where = settings.folder()
+        os.makedirs(where, exist_ok=True)
+        return where
+    return os.getcwd()
+
+
+# A file this program wrote, recognized by its tables -- never a cases.db
+# some other program left in a neighboring folder.
+_STATE_FILES = {"cases.db": {"cases"}, "hash_store.db": {"hashes", "store_meta"}}
+
+
+def _carry_over(name: str, state_dir: str, app_dir: str) -> str:
+    """Bring `name` into `state_dir` from the release that last kept it there,
+    once: from this .exe's own folder, or from a sibling release folder
+    beside it (FME-v2026.11.344-windows next to FME-v2026.11.346-windows),
+    the newest. Copied with SQLite's backup, so a database left mid-write is
+    copied whole; the original stays where it was. Returns where it came
+    from, or "".
+    """
+    target = os.path.join(state_dir, name)
+    if os.path.exists(target) or os.path.abspath(state_dir) == os.path.abspath(app_dir):
+        return ""
+    parent = os.path.dirname(os.path.abspath(app_dir))
+    found = [os.path.join(app_dir, name)]
+    for pattern in (os.path.join(parent, "*", name), os.path.join(parent, "*", "*", name)):
+        found += glob.glob(pattern)
+    candidates = []
+    for path in dict.fromkeys(found):
+        try:
+            with contextlib.closing(sqlite3.connect(
+                    sqlite_uri.ro_uri(path), uri=True)) as db:
+                tables = {r[0] for r in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+            if _STATE_FILES[name] <= tables:
+                candidates.append((os.path.getmtime(path), path))
+        except (OSError, sqlite3.Error):
+            continue
+    if not candidates:
+        return ""
+    source = max(candidates)[1]
+    if os.path.getsize(source) > _COPY_LIMIT:
+        return _move_over(name, source, target, state_dir)
+    # Its own part file: two copies of the program starting together each
+    # wrote the same one.
+    part = f"{target}.{os.getpid()}.part"
+    try:
+        with contextlib.closing(sqlite3.connect(
+                sqlite_uri.ro_uri(source), uri=True)) as src, \
+                contextlib.closing(sqlite3.connect(part)) as dst:
+            src.backup(dst)
+        if os.path.exists(target):          # the other copy got there first
+            os.remove(part)
+            return ""
+        os.replace(part, target)
+    except (OSError, sqlite3.Error) as exc:
+        logging.getLogger("fme.gui").warning(
+            "Could not bring %s over from %s: %s", name, source, exc)
+        with contextlib.suppress(OSError):
+            os.remove(part)
+        return ""
+    # LOG is made further down; this runs as the module loads.
+    logging.getLogger("fme.gui").warning(
+        "Brought %s over from the earlier release at %s; it is now kept in %s.",
+        name, source, state_dir)
+    return source
+
+
+# Above this a store is moved, not copied: a store holding Project VIC or
+# NSRL sets runs to gigabytes, and copying one held the program's start for
+# minutes and doubled the space it took.
+_COPY_LIMIT = 512 * 1024 * 1024
+
+
+def _move_over(name: str, source: str, target: str, state_dir: str) -> str:
+    """A large state file moved, with its write-ahead files, when it is on
+    the same drive -- instant, and the earlier release (superseded) then
+    starts without it. On another drive it is left where it is and the
+    settings point at it, so it is still the store in use."""
+    try:
+        for suffix in ("-wal", "-shm"):
+            if os.path.exists(source + suffix):
+                os.replace(source + suffix, target + suffix)
+        os.replace(source, target)
+        logging.getLogger("fme.gui").warning(
+            "Moved %s from the earlier release at %s to %s.", name, source, state_dir)
+        return source
+    except OSError:
+        if name == "hash_store.db":
+            settings.save({"store_path": source})
+            logging.getLogger("fme.gui").warning(
+                "The hash store at %s is too large to copy and on another drive; "
+                "it is used where it is (Settings shows its path). Move it out of "
+                "the release folder before deleting that folder.", source)
+            return source
+        return ""
+
+
+STATE_DIR = _state_dir()
+CARRIED_OVER = {name: _carry_over(name, STATE_DIR, BASE_DIR)
+                for name in ("cases.db",)}
 # Where results are written. Defaults to media_out/ beside this script, but
 # a 128 GB image can easily produce more than the system drive has spare, so
 # it is settable from the command line (--output) and from the page.
-OUT_ROOT = os.path.join(BASE_DIR, "media_out")
+def _default_out_root() -> str:
+    """Where results go when no folder was chosen. Frozen, not inside the
+    release's own folder: a release is replaced by the next one, and an old
+    release folder deleted took the cases stored in it (v2026.11.346).
+
+    In the home folder itself, never under Documents: Windows commonly
+    redirects Documents into OneDrive, and evidence written there would be
+    uploaded to the cloud."""
+    if getattr(sys, "frozen", False) and not os.environ.get("FME_DATA_DIR", "").strip():
+        return os.path.join(os.path.expanduser("~"), "Forensic Media Extractor Cases")
+    return os.path.join(BASE_DIR, "media_out")
+
+
+DEFAULT_OUT_ROOT = _default_out_root()
+OUT_ROOT = DEFAULT_OUT_ROOT
 # Created on first use, not at import: passing --output should not leave an
 # empty media_out/ sitting beside the script.
 
@@ -280,7 +413,7 @@ HASH_LOCK = threading.Lock()
 # without configuration; point it at a share to use one across an office.
 # The list of cases processed here. Beside the program by default, so it is
 # found without configuration; put it on a share to see an office's cases.
-REGISTRY_PATH = os.path.join(BASE_DIR, "cases.db")
+REGISTRY_PATH = os.path.join(STATE_DIR, "cases.db")
 REGISTRY: dict = {"db": None}
 REGISTRY_LOCK = threading.Lock()
 
@@ -292,8 +425,12 @@ def _registry():
         return REGISTRY["db"]
 
 
+if not settings.load().get("store_path"):
+    # A store whose path was set is wherever it was set; the default one
+    # moves with the case list.
+    CARRIED_OVER["hash_store.db"] = _carry_over("hash_store.db", STATE_DIR, BASE_DIR)
 STORE_PATH = (settings.load().get("store_path")
-              or os.path.join(BASE_DIR, "hash_store.db"))
+              or os.path.join(STATE_DIR, "hash_store.db"))
 STORE: dict = {"db": None}
 STORE_LOCK = threading.Lock()
 
@@ -578,6 +715,20 @@ def _vendor_fs_status() -> dict:
         return {"available": False, "kinds": []}
 
 
+def _openable_containers() -> list:
+    found = ["raw/dd/img", "split raw (.001…)"]
+    vendored = False
+    try:
+        vendored = media_core.ewfprobe_available()
+    except Exception:  # noqa: BLE001 - a capability list is never a failure
+        vendored = False
+    if media_core.pyewf is not None or vendored:
+        found.append(".E01/.Ex01/.L01/.Lx01")
+    if vendored:
+        found += ["AFF4", "AD1", "DMG/sparseimage", "VHD/VHDX", "QCOW2", "ASIF"]
+    return found
+
+
 @app.route("/api/capabilities")
 def api_capabilities():
     return jsonify({
@@ -588,8 +739,11 @@ def api_capabilities():
         "filesystems": (["FAT12/16/32", "exFAT", "NTFS", "HFS+"] + (["APFS (TSK)"] if "apfs" in media_core.tsk_kinds() else ["APFS (vendored reader)"])
                         if media_core.tsk_enabled()
                         else ["FAT32 (via fat32_core)"]),
-        "containers": ["raw/dd/img", "split raw (.001…)"]
-                      + ([".E01/.Ex01"] if media_core.pyewf is not None else []),
+        # What can be opened, whoever reads it. It listed only what libewf
+        # added, and the page then said "install libewf-python for .E01" on
+        # every machine without it -- where the vendored reader opens .E01,
+        # and AFF4, AD1, DMG, VHD(X), QCOW2 and ASIF besides (v2026.11.346).
+        "containers": _openable_containers(),
         "engine": media_core._engine_description(),
         "default_path": DEFAULT_IMAGE_PATH,
         "release": media_core.RELEASE,
@@ -767,7 +921,12 @@ def _print_finished(summary: dict, files: list) -> None:
     canceled = summary.get("canceled") or summary.get("cancelled")
     line = "=" * 66
     print(f"\n{line}")
-    print("  CANCELED" if canceled else "  FINISHED")
+    if summary.get("source_unavailable"):
+        print("  STOPPED -- THE EVIDENCE COULD NOT BE READ ANY MORE")
+        print(f"  {summary['source_unavailable']}")
+        print("  This case is INCOMPLETE. Reconnect the drive and run it again.")
+    else:
+        print("  CANCELED" if canceled else "  FINISHED")
     print(line)
     print(f"  Source        : {summary.get('image', '')}")
     print(f"  Files recovered: {len(files)}")
@@ -3209,6 +3368,41 @@ def save_jpeg_atomically(picture, cached: str, **options) -> None:
             pass
 
 
+def send_cached_jpeg(path: str, max_age=None):
+    """A JPEG this program made (tile, preview, frame), read whole and sent.
+
+    send_file opened the file and streamed it, and on Windows that failed
+    with PermissionError -- a 500, a broken tile and a traceback in the
+    console -- whenever the tile maker was renaming a fresh copy of the same
+    tile over it at that moment: an open during the rename is refused, and
+    the open file in turn held up the rename. Read in one go, with a few
+    short retries, the file is held for milliseconds; a tile that still
+    cannot be read answers 503, which the page treats as "not yet", never a
+    traceback (v2026.11.344, seen on an examiner's case drive).
+    Returns None when the file is not there.
+    """
+    data = stat = None
+    for attempt in range(6):
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+                stat = os.fstat(fh.fileno())
+            break
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            time.sleep(0.03 * (attempt + 1))
+    if data is None:
+        response = jsonify({"ok": False, "pending": True,
+                            "error": "the picture is being written; asked again"})
+        response.status_code = 503
+        response.headers["Retry-After"] = "1"
+        return response
+    return send_file(io.BytesIO(data), mimetype="image/jpeg", max_age=max_age,
+                     conditional=True, etag=f"{stat.st_size:x}-{stat.st_mtime_ns:x}",
+                     last_modified=stat.st_mtime)
+
+
 def _make_thumb(out_dir: str, full: str, rel_path: str) -> bool:
     """One tile-sized copy, or False where the file will not decode."""
     cached = _thumb_path(out_dir, rel_path)
@@ -3255,6 +3449,13 @@ def _prefill_thumbs(job_id: str) -> None:
 # asked for. A case opened from the list starts the same way as a run's.
 _PREFILLS: dict = {}
 _PREFILLS_LOCK = threading.Lock()
+# Videos whose frames could not be made, by job. Kept here, not on the maker:
+# a maker is dropped when its sweep ends, and the next asked for the same
+# clip again. Their posters were requested over and over -- 30 times a tile,
+# minutes of requests for a page of carved clips no decoder reads;
+# /api/poster now answers these with "no preview" and the page stops
+# (v2026.11.346).
+_NO_FRAMES: dict = {}
 PREFILL_AHEAD_MAX = 1500
 
 
@@ -3389,8 +3590,12 @@ class _Prefill:
             sha = self.videos.get(rel) or ""
             if not sha or not _tile_missing(self.out_dir, rel, sha):
                 return False
-            return bool(os.path.isfile(full) and video_frames.extract(
+            made = bool(os.path.isfile(full) and video_frames.extract(
                 full, self.out_dir, sha, background=True).get("ok"))
+            if not made:
+                with _PREFILLS_LOCK:
+                    _NO_FRAMES.setdefault(self.job_id, set()).add(rel)
+            return made
         if os.path.isfile(_thumb_path(self.out_dir, rel)):
             return False
         return bool(os.path.isfile(full) and _make_thumb(self.out_dir, full, rel))
@@ -3439,6 +3644,21 @@ class _Prefill:
             for n in range(count):
                 threading.Thread(target=self.work, args=(kind,), daemon=True,
                                  name=f"{'thumbs' if kind == 'image' else 'frames'}-{n}").start()
+
+
+def _no_frames(job_id: str, rel: str) -> bool:
+    """Whether a tile maker tried this video and made nothing."""
+    with _PREFILLS_LOCK:
+        return rel in _NO_FRAMES.get(job_id, ())
+
+
+NO_PREVIEW_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">'
+    '<rect width="320" height="200" fill="#0b0d11"/>'
+    '<text x="160" y="96" fill="#8b95a5" font-family="sans-serif" font-size="16" '
+    'text-anchor="middle">no preview</text>'
+    '<text x="160" y="120" fill="#5c6675" font-family="sans-serif" font-size="12" '
+    'text-anchor="middle">the clip would not decode; open it to try</text></svg>')
 
 
 def _start_prefill(job_id: str, force: bool = False, sweep: bool = True,

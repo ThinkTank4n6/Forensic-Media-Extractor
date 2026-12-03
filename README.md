@@ -634,14 +634,25 @@ open; the tab shows this before you start a job.
 
 ```
 media_out/<job_id>/
-  images/jpg/recovered_0000_3_IMG_0001.jpg
-  videos/mp4/recovered_0004_10_VID_0003.mp4
+  images/jpg/file_0000_p1_3_IMG_0001.jpg
+  images/jpg/carved_0007_1048576.jpg
+  videos/mp4/deleted_0004_p1_10_VID_0003.mp4
   manifest.csv      one row per file, written as it goes
   manifest.json     same data plus a run summary
 ```
 
-Naming follows the `fat32_core` carve convention (`recovered_NNNN_…`), with
-a `deleted_` prefix for recovered deletions. Manifest fields: engine,
+A stored file's name begins with how it was found, then a running number
+(since v2026.11.345; earlier cases name every file `recovered_NNNN_…`):
+
+| prefix | found |
+|---|---|
+| `file_` | listed by the file system, a folder, a package or a logical acquisition |
+| `deleted_` | a deleted entry the file system still records |
+| `carved_` | in unallocated space, by its content alone: no name, path or dates |
+| `embedded_` | inside another file (an EXIF thumbnail, a zip, a stream) |
+| `database_` | in a database's records |
+| `cache_` | rebuilt from a browser or player cache |
+| `vic_` | imported from a Project VIC export | Manifest fields: engine,
 category, path, size, MD5, SHA-256, extension, source path in the volume,
 inode, file system type, partition, byte offset for carved files, deleted
 flag, signature, and MAC times.
@@ -843,9 +854,12 @@ image is accepted, warns when free space is under a quarter of the image
 size — recovered files can approach the size of the source.
 
 Each run gets its own subfolder inside whatever you choose, so several runs
-can share one case drive without colliding. The default is `media_out/`
-beside the program, and it is only created when something is actually written
-there.
+can share one case drive without colliding. The default, for the Windows
+program, is `Forensic Media Extractor Cases` in your home folder -- not under
+Documents, which Windows often syncs to OneDrive (run from source,
+`media_out/` in the working folder), and it is only created when something is
+actually written there. It is never inside the release's own folder, which
+the next release replaces.
 
 The Browse dialog lists every drive as a shortcut, and going up from a drive
 root returns to that list. Without both, the picker could only ever reach the
@@ -1268,8 +1282,13 @@ python -m fme cases --list
 python -m fme cases --scan D:\cases
 ```
 
-The list lives in `cases.db` beside the program. Put it on a share to see an
-office's cases rather than one machine's.
+The list lives in `cases.db`, kept per Windows account in
+`%LOCALAPPDATA%\ForensicMediaExtractor` with the settings and, unless its
+path was set, the hash store -- so a new release, extracted to a folder of its
+own, opens with the same cases. The first run of a release that finds none
+there brings them over from the release folder beside it (since
+v2026.11.346; earlier releases kept them beside the .exe). `FME_DATA_DIR`
+puts all of it somewhere else, a share included.
 
 ### Three panes
 

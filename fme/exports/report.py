@@ -583,6 +583,10 @@ def coverage_limits(manifest: dict) -> list:
         if not volume.get("files") and volume.get("note"):
             limits.append(f"Volume {volume.get('name')} ({volume.get('kind')}) "
                           f"was read and listed nothing: {volume['note']}.")
+    if summary.get("source_unavailable"):
+        limits.append(f"The run stopped part way: the evidence could not be read "
+                      f"any more ({summary['source_unavailable']}). Phases after "
+                      f"that point did not run, so this case is incomplete.")
     if summary.get("carve_incomplete"):
         limits.append(f"The carve did not cover the whole image: "
                       f"{summary['carve_incomplete']}. Files in the rest of "

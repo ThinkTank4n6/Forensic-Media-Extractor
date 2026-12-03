@@ -154,6 +154,9 @@ for name, where, live, digest in intended:
           repr(rec.get("source_path")))
     check(f"  marked deleted, from its entry, not carved",
           rec.get("deleted") and rec.get("engine") == "exfat-deleted", rec.get("engine"))
+    stored = os.path.basename(rec.get("out_path", ""))
+    check(f"  and its stored name says deleted (v2026.11.345)",
+          stored.startswith("deleted_") and "recovered" not in stored, stored)
 
 shutil.rmtree(ROOT, ignore_errors=True)
 if not ok:

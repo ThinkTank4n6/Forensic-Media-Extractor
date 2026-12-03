@@ -15,6 +15,7 @@ import datetime as _dt
 import hashlib
 import os
 import re
+import time
 import shutil
 import tempfile
 import struct
@@ -51,7 +52,7 @@ from fme.engines.output import (  # noqa: E402,F401
 from fme.engines.image_readers import is_aff4  # noqa: E402
 from fme.engines.engine_common import (  # noqa: F401
     GIB, LOG, MAX_IMAGE_DEFAULT, MAX_VIDEO_DEFAULT,
-    MIB, _check_cancel, db_extract,
+    MIB, SourceUnavailable, _check_cancel, db_extract, unreachable_source,
 )
 from fme.engines.signatures import (  # noqa: F401
     IMAGE_EXTS, MAX_SIG_SPAN, SIGNATURES, VIDEO_EXTS,
@@ -141,7 +142,7 @@ def run_package_engine(path: str, out: OutputManager, args, stats: dict,
                 rec = out.store(
                     chunks, after_read=judged,
                     category=category, ext=ext or "bin",
-                    stem=f"recovered_{out.next_index():04d}_{clean}",
+                    stem=f"file_{out.next_index():04d}_{clean}",
                     engine="package", source_path=entry_name,
                     **_device_fields(entry_name),
                     inode="", fs_type=_archive_kind(archive), partition="",
@@ -542,6 +543,19 @@ def run_folder_engine(root: str, out: OutputManager, args, stats: dict,
     if progress_cb:
         progress_cb(0, 0, 0, "folder")
 
+    answered = [float("-inf")]
+
+    def gone_check(exc) -> None:
+        # A folder on a USB drive or a share that dropped: every file from
+        # here on fails, each counted as one error, and the run "finished".
+        # If the folder itself cannot be listed, stop (v2026.11.345).
+        if time.monotonic() - answered[0] <= 5:
+            return
+        why = unreachable_source(root)
+        if why:
+            raise SourceUnavailable(why) from exc
+        answered[0] = time.monotonic()
+
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         _check_cancel(cancel_cb)
         # Never walk into our own output, and skip the OS bookkeeping folders
@@ -555,10 +569,15 @@ def run_folder_engine(root: str, out: OutputManager, args, stats: dict,
             full = os.path.join(dirpath, name)
             if os.path.islink(full):
                 continue
+            # Before anything can fail: a stat that failed named the file
+            # before this one, and on a folder's first file raised
+            # UnboundLocalError and ended the run (v2026.11.345).
+            rel = os.path.relpath(full, root)
             try:
                 info = os.stat(full)
             except OSError as exc:
                 # Which file, and why. A count alone cannot be acted on.
+                gone_check(exc)
                 note_error(stats, rel, exc)
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
@@ -571,11 +590,11 @@ def run_folder_engine(root: str, out: OutputManager, args, stats: dict,
             try:
                 with open(full, "rb") as fh:
                     head = fh.read(MAX_SIG_SPAN)
-            except OSError:
+            except OSError as exc:
+                gone_check(exc)
                 stats["errors"] += 1
                 continue
 
-            rel = os.path.relpath(full, root)
             if appcache.EXO_PIECE.match(name):
                 # A piece of a cached video, not a video. The first piece
                 # opens with a real file header, so classifying it here
@@ -591,7 +610,7 @@ def run_folder_engine(root: str, out: OutputManager, args, stats: dict,
                 rec = out.store(
                     chunks, after_read=judged,
                     category=category, ext=ext or "bin",
-                    stem=f"recovered_{out.next_index():04d}_{clean}",
+                    stem=f"file_{out.next_index():04d}_{clean}",
                     engine="folder", source_path=rel.replace(os.sep, "/"),
                     inode=str(getattr(info, "st_ino", "")), fs_type="",
                     partition="", signature="folder-file",
@@ -708,7 +727,7 @@ def _join_loose_streams(root: str, out: OutputManager, stats: dict,
             rec = out.store(
                 chunks, after_read=judged, category=category,
                 ext="ts" if ext == "ts" else (ext or "mp4"),
-                stem=(f"recovered_{out.next_index():04d}_stream_"
+                stem=(f"embedded_{out.next_index():04d}_stream_"
                       + re.sub(r"[^A-Za-z0-9._-]", "_", str(rep.get("id") or "x"))[:40]),
                 engine="embedded",
                 source_path=f"{manifest}::{rep.get('id', '')}",
@@ -767,7 +786,7 @@ def _rebuild_chrome_cache(root: str, out: OutputManager, stats: dict,
             chunks, judged = _file_marked(clip["path"], note)
             rec = out.store(
                 chunks, after_read=judged, category=category, ext=ext or "mp4",
-                stem=f"recovered_{out.next_index():04d}_chrome_{name or 'clip'}",
+                stem=f"cache_{out.next_index():04d}_chrome_{name or 'clip'}",
                 engine="embedded", source_path=first,
                 inode="", fs_type="", partition="", deleted=False,
                 signature=("embedded:chrome-cache-mp4"
@@ -834,7 +853,7 @@ def _rejoin_exoplayer(root: str, out: OutputManager, stats: dict,
             note += f"; cached item {name} in {info['cache_dir']}"
         rec = out.store(
             iter([payload]), category=category, ext=ext or "mp4",
-            stem=f"recovered_{out.next_index():04d}_exo_{clean or 'item'}",
+            stem=f"cache_{out.next_index():04d}_exo_{clean or 'item'}",
             engine="embedded", source_path=info.get("source_path") or f"{name}",
             inode="", fs_type="", partition="", deleted=False,
             signature="embedded:exoplayer-cache", note=note)
@@ -906,7 +925,7 @@ def _rejoin_with_vendor(root: str, out: OutputManager, stats: dict,
         chunks, judged = _file_marked(path, note)
         rec = out.store(
             chunks, after_read=judged, category=category, ext=ext or "mp4",
-            stem=f"recovered_{out.next_index():04d}_exo_{clean or 'item'}",
+            stem=f"cache_{out.next_index():04d}_exo_{clean or 'item'}",
             engine="embedded", source_path=name,
             inode="", fs_type="", partition="", deleted=False,
             signature="embedded:exoplayer-cache", note=note)
@@ -959,7 +978,7 @@ def _carve_inside_file(full: str, rel: str, out: OutputManager, args,
                 continue
         rec = out.store(
             iter([payload]), category=category, ext=ext,
-            stem=f"recovered_{out.next_index():04d}_embedded_{start}",
+            stem=f"embedded_{out.next_index():04d}_{start}",
             engine="folder", source_path=f"{rel.replace(os.sep, '/')}::+{start}",
             signature=sig.key, fs_type="", partition="",
             note="embedded in a non-media file")
@@ -1106,7 +1125,7 @@ def run_logical_entries(reader, out: OutputManager, args, stats: dict, signature
         try:
             rec = out.store(
                 body(), category=category, ext=ext or "bin",
-                stem=f"recovered_{out.next_index():04d}_{clean}",
+                stem=f"{'deleted' if getattr(entry, 'item_type', None) == 2 else 'file'}_{out.next_index():04d}_{clean}",
                 engine="logical", source_path=path, inode="",
                 fs_type=str(getattr(image, "format", "") or "logical"),
                 partition="", signature="logical",

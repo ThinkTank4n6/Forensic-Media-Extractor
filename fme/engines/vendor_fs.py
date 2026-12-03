@@ -375,8 +375,17 @@ def _walk_image(module, image, on_file, only_extra=True, cancel=None, kinds=None
                   "base": volume.get("base", 0), "size": volume.get("size", 0),
                   "label": volume.get("label", ""), "files": 0, "note": ""}
         walked.append(record)
+        # The dates as the volume stores them: FAT and exFAT readings (no
+        # zone) come back through `times`; APFS, HFS+, ext and Btrfs give all
+        # four instants through walker.times(). Only the modified time was
+        # passed on before, so a file read this way showed one date of four
+        # -- none at all on FAT, whose instant is 0 (v2026.11.345).
+        readings: dict = {}
         try:
-            listing = module.collect(walker, walker.root)
+            try:
+                listing = module.collect(walker, walker.root, times=readings)
+            except TypeError:                 # a reader with no `times`
+                listing = module.collect(walker, walker.root)
         except Exception as exc:  # noqa: BLE001 - a damaged volume still counts
             damaged += 1
             record["note"] = f"could not be listed: {exc}"
@@ -410,7 +419,22 @@ def _walk_image(module, image, on_file, only_extra=True, cancel=None, kinds=None
                         got["error"] = f"read failed at byte {done:,}: {exc}"
                     return
 
+            stamps = None
+            try:
+                if callable(getattr(walker, "times", None)):
+                    stamps = walker.times(ino)
+                elif callable(getattr(walker, "stamps", None)):
+                    # NTFS: $STANDARD_INFORMATION's (created, modified,
+                    # accessed), Unix seconds, 0 where unset.
+                    got = walker.stamps(ino)
+                    if got:
+                        stamps = {key: (int(value), 0) for key, value in
+                                  zip(("created", "modified", "accessed"), got) if value}
+            except Exception:  # noqa: BLE001 - dates are a detail, never the walk's end
+                stamps = None
             on_file({"path": file_path, "size": size, "mtime": mtime,
+                     "times": stamps if isinstance(stamps, dict) else None,
+                     "readings": readings.get(file_path),
                      "inode": str(ino), "kind": kind,
                      "volume": name,
                      "label": volume.get("label", ""),

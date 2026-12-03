@@ -242,13 +242,15 @@
 
     <p class="hint" id="sig-inline-hint" style="margin-top:14px;"></p>
 
-    <div class="row" style="margin-top:14px;">
-      <button id="btn-start">Start Extraction</button>
-      <button class="secondary" id="btn-cancel" style="display:none;">Cancel</button>
+    <div id="start-bar">
+      <div class="row">
+        <button id="btn-start">Start Extraction</button>
+        <button class="secondary" id="btn-cancel" style="display:none;">Cancel</button>
+      </div>
+      <div class="progress-outer"><div class="progress-inner" id="bar"></div></div>
+      <p class="hint" id="status-counts" style="margin:4px 0 0; display:none;"></p>
+      <div class="status" id="status" aria-live="polite">Idle.</div>
     </div>
-    <div class="progress-outer"><div class="progress-inner" id="bar"></div></div>
-    <p class="hint" id="status-counts" style="margin:4px 0 0; display:none;"></p>
-    <div class="status" id="status" aria-live="polite">Idle.</div>
     <p class="hint">File systems read here: <span id="caps">checking…</span></p>
     <div id="finished" class="finished" style="display:none;"></div>
     <div class="err" id="err"></div>
@@ -265,6 +267,10 @@
          the top of the screen instead of below three panels of settings. -->
     <div id="review-strip" class="reviewstrip">
       <span class="hint" id="review-source"></span>
+      <!-- Beside the case's source, not on a row of its own above the
+           gallery (v2026.11.346). -->
+      <a id="manifest-link" style="display:none; font-size:12px; margin-left:10px;"
+         title="This tool's own record of the run. Not a Project VIC file — Griffeye will not read it.">manifest.csv</a>
       <span style="flex:1;"></span>
       <button class="secondary small" id="review-settings" aria-expanded="false">Show extraction settings</button>
       <button class="secondary small" id="review-panels" aria-expanded="false">Project VIC &amp; C4All panels</button>
@@ -313,7 +319,7 @@
              title="Matches the file name, the path it came from, any of the
 three hashes, the camera, and your note. Prefix with md5:, sha1:, sha256:,
 path:, name:, cam: or note: to search one field only."
-             style="width:220px; padding:3px 8px; font-size:11px;">
+             style="width:180px; padding:3px 8px; font-size:11px;">
       <span class="hint" id="search-count"></span>
       <span class="hint" id="cat-selected"></span>
       <span class="hint" id="sel-count"></span>
@@ -357,8 +363,6 @@ the page as soon as they no longer match the filter.">
       <span class="chip moved-to-ribbon" id="btn-refresh" title="Re-read this run's results without restarting anything">↻ Refresh</span>
       <span class="chip moved-to-ribbon" id="btn-undo" title="Take back the last grading (Ctrl-Z)">↶ Undo</span>
       <span class="chip moved-to-ribbon" id="btn-pane" title="Show or hide the side pane">Side pane</span>
-      <a id="manifest-link" style="display:none; font-size:12px;"
-         title="This tool's own record of the run. Not a Project VIC file — Griffeye will not read it.">manifest.csv (internal record)</a>
     </div>
     <div id="vic-box" class="exportbox" style="display:none;">
       <div class="row" style="align-items:center;">

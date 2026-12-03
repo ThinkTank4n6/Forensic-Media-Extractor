@@ -146,6 +146,18 @@
   [role="button"]:focus-visible, [role="tab"]:focus-visible, .card a.thumb:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px; }
   .toast.bad { border-left-color: var(--err); }
+  /* Beside the details pane, never over it: the message sat on the file's
+     Size and Captured rows while a case was reviewed (v2026.11.346). */
+  @media (min-width: 1401px) {
+    body.reviewing:not(.show-settings):has(#wrap.with-details) .toast,
+    body.reviewing:not(.show-settings):has(#wrap.with-details) .toastlog {
+      right: 432px; max-width: min(560px, calc(100vw - 464px)); }
+  }
+  @media (max-width: 1400px) and (min-width: 901px) {
+    body.reviewing:not(.show-settings):has(#wrap.with-details) .toast,
+    body.reviewing:not(.show-settings):has(#wrap.with-details) .toastlog {
+      right: 392px; max-width: min(560px, calc(100vw - 424px)); }
+  }
 
 
   /* ---- the title bar and the ribbon --------------------------------- */
@@ -264,7 +276,7 @@
      scrollbar next to it at all, only the window's. */
   .wrap > .panel.results {
     position: sticky; top: 58px; display: flex; flex-direction: column;
-    max-height: calc(100vh - 78px); overflow: hidden;
+    max-height: calc(100vh - var(--chrome-top, 58px) - 20px); overflow: hidden;
   }
   .resultsscroll {
     flex: 1 1 auto; min-height: 120px; overflow-y: auto;
@@ -282,7 +294,16 @@
 
   .wrap > .panel.sticky {
     position: sticky; top: 58px;
-    max-height: calc(100vh - 78px); overflow-y: auto; overscroll-behavior: contain;
+    max-height: calc(100vh - var(--chrome-top, 58px) - 20px); overflow-y: auto; overscroll-behavior: contain;
+  }
+  /* Start, and how the run is going, held at the foot of the settings while
+     they scroll: Start was at the bottom of a long column, below the fold
+     at a laptop's size, beside a results pane saying "Nothing extracted
+     yet" (v2026.11.346). */
+  #start-bar { margin: 14px -16px 0; padding: 10px 16px 6px; background: var(--panel); }
+  .wrap > .panel.sticky #start-bar {
+    position: sticky; bottom: -16px; z-index: 3;
+    border-top: 1px solid var(--border); box-shadow: 0 -8px 12px -8px rgba(0, 0, 0, .55);
   }
   /* A visible scrollbar, because an invisible one on a pane that scrolls
      independently leaves no clue that there is more below. */
@@ -335,7 +356,7 @@
     }
     body.reviewing:not(.show-settings) .wrap.with-details #details-col {
       grid-column: auto; position: sticky; top: 58px;
-      max-height: calc(100vh - 78px);
+      max-height: calc(100vh - var(--chrome-top, 58px) - 20px);
     }
   }
   @media (max-width: 900px) {
@@ -367,6 +388,16 @@
     border: 1px solid var(--border); border-radius: 6px; color: var(--text);
     font-size: 13px;
   }
+  /* Every other field that takes text, which was the browser's own white
+     box on the dark theme: the search, the volume password, the store
+     token, a new category's name, the report notes (v2026.11.346). Their
+     own sizes, where they set one, still apply. */
+  input[type=password], input[type=search], input[type=number], input:not([type]),
+  textarea {
+    padding: 6px 9px; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+  }
+  input::placeholder, textarea::placeholder { color: var(--muted); }
   input[type=text] { font-family: var(--mono); }
   button {
     padding: 8px 14px; border-radius: 6px; border: 1px solid var(--accent);
@@ -384,12 +415,17 @@
   }
   .progress-inner { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .status { font-family: var(--mono); font-size: 12px; color: var(--muted); }
-  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
   .chip {
-    padding: 5px 10px; border-radius: 20px; font-size: 12px; cursor: pointer;
+    padding: 3px 9px; border-radius: 20px; font-size: 11.5px; cursor: pointer;
+    white-space: nowrap;
     background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
   }
   .chip.active { border-color: var(--accent); color: var(--text); }
+  /* Both are on the ribbon (Home, While reviewing). In the filter row only
+     while on -- a filter that leaves files out is never out of sight -- so
+     the row is not three rows deep at a laptop's width (v2026.11.346). */
+  #chip-stack:not(.active), #chip-nsrl:not(.active) { display: none; }
   .section { font-size: 11px; color: var(--text); font-weight: 600;
              margin: 10px 0 5px; }
   .section .hint { display: inline; font-weight: 400; }
@@ -594,7 +630,11 @@
   }
   .filmstrip { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 8px; }
   .filmstrip img { height: 64px; border-radius: 3px; cursor: pointer; }
-  .catfilter { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+  /* One row, scrolled sideways when it does not fit: ten categories took
+     three rows above the gallery at a laptop's width (v2026.11.346). */
+  .catfilter { display: flex; flex-wrap: nowrap; gap: 5px; margin-bottom: 6px;
+               overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin; }
+  .catfilter .catchip { flex: none; white-space: nowrap; }
   .catchip {
     display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
     padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 500;
@@ -651,7 +691,13 @@
   .card .thumb .poster {
     display: block; width: 100%; height: 100%; object-fit: cover;
     background: #0b0d11;
+    /* Over the "video" placeholder once it has loaded; until then hidden. */
+    position: relative; z-index: 1;
   }
+  /* Hidden until it has loaded; the placeholder under it shows meanwhile. */
+  .card .thumb .poster:not([data-loaded="1"]) { visibility: hidden; }
+  .card .thumb .vidph { position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center; font-size: 14px; }
   .card .thumb .hovervideo {
     position: absolute; top: 0; left: 0; width: 100%; height: 100%;
     object-fit: cover; background: #000; display: none; z-index: 2;
@@ -675,7 +721,7 @@
   .card.picked .thumb::after {
     content: "\2713"; position: absolute; top: 5px; left: 5px;
     padding: 0 6px; background: var(--accent); color: #fff;
-    border-radius: 3px; font-size: 11px; font-weight: 700;
+    border-radius: 3px; font-size: 11px; font-weight: 700; z-index: 2;
   }
   .thumb {
     height: calc(var(--tile, 170px) * 0.78); background: #0b0e13; display: flex; align-items: center;
@@ -685,7 +731,7 @@
   .scrubhint {
     position: absolute; bottom: 4px; right: 5px; font-size: 9px;
     padding: 1px 5px; border-radius: 3px; background: rgba(0,0,0,.6);
-    color: #c9d1d9; pointer-events: none; opacity: .75;
+    color: #c9d1d9; pointer-events: none; opacity: .75; z-index: 2;
   }
   .thumb.scrubbing .scrubhint { opacity: 0; }
   .thumb .ph { color: var(--muted); font-family: var(--mono); font-size: 22px; }
@@ -696,6 +742,26 @@
   }
   .meta .sub { color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
   .meta .acts { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  /* A tile's actions lie over the foot of its picture, shown on hover, on
+     keyboard focus and on the picked tile: three buttons under every tile
+     took a row of the gallery's height and repeated the details pane's own
+     (v2026.11.346). Faded rather than hidden, so they stay reachable. */
+  .card .thumbwrap { position: relative; }
+  .card .thumbwrap .acts {
+    position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 4;
+    display: flex; gap: 6px; align-items: center; justify-content: center;
+    padding: 4px; border-radius: 6px; background: rgba(11, 13, 17, .82);
+    opacity: 0; transition: opacity .12s;
+  }
+  .card .thumbwrap .acts .tiny { white-space: nowrap; padding: 2px 7px; font-size: 11px; }
+  /* On the picked tile and on keyboard focus, never on hover: shown on
+     hover they lay over the picture under the cursor, and the click that
+     was to pick the tile pressed a button (v2026.11.346). Not shown at all
+     on a tile too small to hold them clear of the picture's middle. */
+  .card .thumbwrap .acts { pointer-events: none; }
+  .card:focus-within .thumbwrap .acts,
+  .card.picked .thumbwrap .acts { opacity: 1; pointer-events: auto; }
+  #gallery.small-tiles .card .thumbwrap .acts { display: none; }
   button.tiny, a.tiny {
     padding: 2px 7px; font-size: 10px; border-radius: 4px; font-weight: 500;
     text-decoration: none; line-height: 1.6;

@@ -4,6 +4,142 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.11.346 — an upgrade keeps the case list; the review screen, from the usability review
+
+The issues of the v2026.11.345 review, most important first, each fixed and
+reviewed in turn.
+
+1. **An upgrade lost the case list and the default hash store.** A frozen
+   build kept `cases.db` and `hash_store.db` beside its .exe, and each
+   release is extracted to a folder of its own: every upgrade opened "No
+   cases yet" and, unless a store path had been set, an empty store. They
+   are now kept per Windows account with the settings
+   (`%LOCALAPPDATA%\ForensicMediaExtractor`), and the first run of a release
+   brings them over from the newest release folder beside it -- copied
+   with SQLite's backup, only a file with this program's own tables, never
+   over a list the account already has. A store over 512 MB is moved, not
+   copied (a Project VIC or NSRL store runs to gigabytes); on another drive
+   it is used where it is and the settings point at it. Results no longer
+   default to inside the release folder, which the next release replaces:
+   `Forensic Media Extractor Cases` in the home folder -- not Documents,
+   which Windows often syncs to OneDrive. `tools/repro/repro_upgrade_loses_cases.py`
+   reproduces it in twenty lines.
+2. **A hint outlived its step**: "choose the image, then press Load /
+   Inspect" stayed through the run and into the review. A hint now goes
+   once its step is done, and a message is placed beside the details pane,
+   never over the file's details.
+3. **A video tile drew a broken image** and its file name as a link until
+   its poster was made. A placeholder shows until then. A poster that
+   failed before the page was listening was never asked for again, and the
+   tile stayed empty: it is. A clip no decoder can read was asked for 30
+   times a tile; it now settles on "no preview".
+4. **Start was below the fold.** The panels were sized as if 58 pixels sat
+   above them; the title bar and ribbon take about 140, so every panel ran
+   some 80 pixels past the window at the top of the page. They are sized to
+   what is really there, and Start and the run's progress are held at the
+   foot of the settings while they scroll.
+5. **A tile showed its stored name** (`file_0012_p2_4471_IMG_0001.jpg`). It
+   shows the name the file had on the evidence, with the stored name in its
+   tooltip, and a badge for how it was found (deleted, carved, embedded,
+   database). Its three buttons lie over the foot of the picked tile's
+   picture (and on keyboard focus), rather than a row under every tile --
+   not on hover, where they lay under the cursor and the click meant to
+   pick a tile pressed one (the button sweep caught it); on tiles too small
+   to hold them clear of the picture they are left to the details pane.
+6. **One row of tiles at 1280 x 720.** The categories are one row, scrolled
+   sideways; the filters are tighter; Stack similar and Hide known
+   software, both on the ribbon, are in the filter row only while on; the
+   manifest link sits beside the case's source. Two rows are on screen.
+7. **Text and styling**: no "install pytsk3" or "install libewf" where the
+   vendored readers read those volumes and .E01 -- the list of what can be
+   opened now includes AFF4, AD1, DMG, VHD(X), QCOW2 and ASIF; every text
+   field is dark on the dark theme; "Back to the case" is not lit with no
+   case.
+
+Tests: `tests/test_upgrade_keeps_cases.py`, `tests/test_browser_flow_346.py`.
+
+## v2026.11.345 — names say how a file was found; every date the volume keeps; a code review of .344
+
+- **A stored file's name now begins with how it was found**: `file_`
+  (listed by the file system, a folder, a package or a logical acquisition),
+  `deleted_`, `carved_`, `embedded_`, `database_`, `cache_` or `vic_`. Every
+  file was `recovered_NNNN_...`, allocated ones included, so an allocated
+  photo in an iTunes backup folder read as recovered. Cases made before this
+  keep their names. A resume takes its next number from every prefix, the old
+  one included (`output._NAME_INDEX`); the pattern matched `recovered_` alone
+  and would have started a newer case's count again at 0. Deleted-entry names
+  no longer carry their extension twice (`photo.jpg.jpg`).
+- **Files the vendored reader walks keep all their dates.** It passed on the
+  modified time only -- and on FAT, whose time has no zone, nothing. APFS,
+  HFS+, ext and Btrfs now give modified, accessed, changed and created; NTFS
+  its $STANDARD_INFORMATION created, modified and accessed (`stamps()`, which
+  the reader had and FME never asked); exFAT an instant where its UTC offset
+  is recorded and its reading where not; FAT its readings, kept as readings
+  (`deleted_recovery._vendor_dates`).
+
+A review of v2026.11.344 found, and this release fixes:
+
+- **A physical drive that disconnected was zero-filled, not stopped.** Read
+  directly (\\.\PhysicalDriveN), a failed read is retried sector by sector
+  and what still fails is read as zeros -- right for a bad sector, wrong for
+  a drive that is gone: the rest of the disk was zero-filled, slowly, and the
+  run finished. The codes for "not there" (Windows not ready / not
+  connected / no media; ENODEV, ENXIO, ENOMEDIUM) now stop the run
+  (`image_readers._device_gone`).
+- **The vendored reader's walk** (APFS, HFS+, exFAT, ext, and NTFS without
+  The Sleuth Kit) read on to the end of the volume when the evidence went
+  away, each file failing in turn, and the phase reported success. It now
+  asks whether the evidence is still there at the first failed read.
+- **A folder given as the source** -- a USB stick, a share -- had no such
+  check, and a folder's first file that could not be examined ended the run
+  with UnboundLocalError (later ones were reported under the previous file's
+  name). Both fixed.
+- **A false stop**: the evidence check read every sibling with a
+  two-letter extension, so a single `disk.dd` with an unreadable `disk.db`
+  beside it would have stopped a healthy run. Only segments of the
+  evidence's own family count now (E01 with E02/EAA, .001 with .002, .aa
+  with .ab), and a physical drive is read a whole sector at a time.
+
+Tests: `tests/test_vendor_dates_and_names.py`; `tests/test_source_unavailable.py`
+and `tests/test_exfat_deleted_names.py` extended.
+
+## v2026.11.344 — a run whose evidence drive drops stops and says so; tiles no longer fail on Windows
+
+From an examiner's log. An E01 on drive V: stopped answering part way through
+a run ("The device is not ready" -- a USB or network drive that dropped or
+went to sleep).
+
+- **The run carried on against a drive that was not there.** The
+  file-system walk stopped inside an iTunes backup folder; every later phase
+  failed the same way; the parallel carve's workers could not open the
+  image, died, and were retried with 8, 4 and 2 workers, the message
+  blaming memory; and the run was reported finished. The rest of the
+  volume's allocated files were never walked, so those the carve did reach
+  came out named `recovered_...` with no path and no dates. Now, when a
+  phase fails, FME asks whether the evidence can still be read -- every
+  segment of it opened and read (`engine_common.unreachable_source`). If it
+  cannot, the run stops there as an interrupted run
+  (`SourceUnavailable`), keeping what it recovered. The page says
+  "Stopped -- the evidence could not be read any more", with the reason and
+  "this case is INCOMPLETE"; so do the console and the report's list of
+  what it does not cover. The walk asks the same at the first file it
+  cannot read, rather than passing the rest of the volume over one warning
+  at a time, and the carve asks before it retries its workers. A phase
+  that fails with the evidence still readable carries on as before.
+- **A tile could fail with PermissionError on Windows** (a 500, a broken
+  tile, a traceback in the console). The server streamed a cached tile
+  while the tile maker renamed a fresh copy of the same tile over it, and
+  Windows refuses an open during a rename. Tiles, previews and video frames
+  are now read whole, with short retries (`media_gui.send_cached_jpeg`); one
+  still held answers 503 and the page asks again, twice.
+- **A carved file later found by its directory entry now gets that entry's
+  dates.** Its path, name and deleted flag were added to the carved record;
+  its modified, accessed, changed and created times, inode and partition
+  were not. Each is now added where the carved record has none, and the
+  entry's zone-less readings are added beside any the carve had.
+
+Tests: `tests/test_source_unavailable.py`, `tests/test_carve_then_entry_times.py`.
+
 ## v2026.11.343 — iPhone app snapshots decoded the right way round; zip times read as the zip states them
 
 Compared against the other tool's 2026.5.9 (docs/AUDIT.md). Two of its

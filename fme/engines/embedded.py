@@ -198,7 +198,7 @@ def _scan_embedded_inner(data: bytes, *, out: OutputManager, stats: dict,
                 continue
         rec = out.store(
             iter([payload]), category=category, ext=ext,
-            stem=f"recovered_{out.next_index():04d}_embedded_{start}",
+            stem=f"embedded_{out.next_index():04d}_{start}",
             engine="embedded", source_path=f"{source_label}::+{start}",
             inode=inode, fs_type=fs_label, partition=part_label,
             deleted=deleted, signature=f"embedded:{sig.key}", bounded=bounded,
@@ -313,7 +313,7 @@ def _scan_lzc(data: bytes, *, out: OutputManager, stats: dict, signatures,
             continue
         rec = out.store(
             iter([frame]), category=category, ext=ext or "bin",
-            stem=f"recovered_{out.next_index():04d}_lzc_{index}",
+            stem=f"embedded_{out.next_index():04d}_lzc_{index}",
             engine="embedded", source_path=f"{source_label}::frame{index}",
             inode=inode, fs_type=fs_label, partition=part_label,
             deleted=deleted, signature="embedded:snapchat-lzc",
@@ -387,7 +387,7 @@ def _scan_document(kind: str, data: bytes, *, out: OutputManager, stats: dict,
             detail = f"{note}; cache id {info['cache_id']}"
         rec = out.store(
             iter([payload]), category=category, ext=ext or info.get("ext", "bin"),
-            stem=f"recovered_{out.next_index():04d}_{kind}_{clean or found}",
+            stem=f"embedded_{out.next_index():04d}_{kind}_{clean or found}",
             engine="embedded", source_path=f"{source_label}::{name or found}",
             inode=inode, fs_type=fs_label, partition=part_label,
             deleted=deleted, signature=f"embedded:{signature}", note=detail)
@@ -472,7 +472,7 @@ def _scan_7z_bytes(data: bytes, **kwargs) -> int:
                                name.rsplit("/", 1)[-1])[:50].rsplit(".", 1)[0]
                 rec = out.store(
                     iter([payload]), category=category, ext=ext or "bin",
-                    stem=f"recovered_{out.next_index():04d}_7z_{clean}",
+                    stem=f"embedded_{out.next_index():04d}_7z_{clean}",
                     engine="embedded",
                     source_path=f"{kwargs['source_label']}::{name}",
                     inode=kwargs.get("inode", ""),
@@ -546,7 +546,7 @@ def _scan_zip_bytes(data: bytes, *, out: OutputManager, stats: dict,
                 clean = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:50].rsplit(".", 1)[0]
                 rec = out.store(
                     iter([payload]), category=category, ext=ext or "bin",
-                    stem=f"recovered_{out.next_index():04d}_zip_{clean}",
+                    stem=f"embedded_{out.next_index():04d}_zip_{clean}",
                     engine="embedded",
                     source_path=f"{source_label}::{entry.filename}",
                     inode=inode, fs_type=fs_label, partition=part_label,
@@ -593,7 +593,7 @@ def _extract_database(out: OutputManager, stats: dict, signatures, *, read,
             label = f"{hit.table}.{hit.column}"
             if hit.rowid is not None:
                 label += f"_{hit.rowid}"
-            stem = (f"recovered_{out.next_index():04d}_db_"
+            stem = (f"database_{out.next_index():04d}_"
                     + re.sub(r"[^A-Za-z0-9._-]", "_", label)[:50])
             live = hit.source in ("record", "record-short")
             if not live:

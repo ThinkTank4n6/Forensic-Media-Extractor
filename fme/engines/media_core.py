@@ -155,7 +155,7 @@ from fme.engines.output import (  # noqa: E402,F401
 # keeps working. Patch a name where it is looked up, not here
 # (tests/test_patch_targets.py).
 from fme.engines.engine_common import (  # noqa: F401
-    Canceled, GIB, KIB, LOG,
+    Canceled, GIB, KIB, LOG, SourceUnavailable, unreachable_source,
     MAX_IMAGE_DEFAULT, MAX_VIDEO_DEFAULT, MIB, WALK_DEPTH_LIMIT,
     _check_cancel, _too_deep, db_extract, fat32_core,
     pyewf, pyqcow, pytsk3, pyvhdi,
@@ -639,6 +639,23 @@ def _run_identity(image_path: str, opts: dict, extra_signatures=None) -> dict:
             "custom_signatures": custom}
 
 
+def _stop_if_source_gone(image_path: str, exc: BaseException) -> None:
+    """After a phase fails: if the evidence itself can no longer be read,
+    the run stops here, as an interrupted run, rather than going on to the
+    next phase against a drive that is not there.
+
+    An examiner's E01 on a USB drive dropped ("The device is not ready") in
+    the middle of the file-system walk. The walk stopped, every later phase
+    failed the same way, the carve's workers died three times over and were
+    blamed on memory, and the run was reported finished -- with the rest of
+    the volume's allocated files missing, or found only by the carve, with
+    no name and no dates (v2026.11.344).
+    """
+    why = unreachable_source(image_path)
+    if why:
+        raise SourceUnavailable(why) from exc
+
+
 def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
                    cancel_cb=None, extra_signatures=None, source=None,
                    credentials=None, **options) -> dict:
@@ -950,6 +967,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
             except Canceled:
                 raise
             except Exception as exc:  # noqa: BLE001 - never fail a run for it
+                _stop_if_source_gone(image_path, exc)
                 LOG.warning("The file-system walk stopped: %s", exc)
                 stats["errors"] += 1
                 failed_phases.append("filesystem")
@@ -964,6 +982,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
             except Canceled:
                 raise
             except Exception as exc:  # noqa: BLE001 - never fail a run
+                _stop_if_source_gone(image_path, exc)
                 LOG.warning("Reading the acquisition's own file list stopped: %s", exc)
                 stats["errors"] += 1
                 failed_phases.append("logical")
@@ -980,6 +999,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
             except Canceled:
                 raise
             except Exception as exc:  # noqa: BLE001 - never fail a run
+                _stop_if_source_gone(image_path, exc)
                 LOG.warning("The extra file system reader stopped: %s", exc)
                 stats["errors"] += 1
                 failed_phases.append("other-filesystems")
@@ -993,6 +1013,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
                 except Canceled:
                     raise
                 except Exception as exc:  # noqa: BLE001 - never fail a run for it
+                    _stop_if_source_gone(image_path, exc)
                     LOG.warning("MFT recovery stopped: %s", exc)
                     stats["errors"] += 1
                     failed_phases.append("mft")
@@ -1016,6 +1037,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
                 except Canceled:
                     raise
                 except Exception as exc:  # noqa: BLE001 - never fail a run for it
+                    _stop_if_source_gone(image_path, exc)
                     LOG.warning("FAT deleted-entry recovery stopped: %s", exc)
                     stats["errors"] += 1
                     failed_phases.append("fat-deleted")
@@ -1040,6 +1062,7 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
             except (Canceled, CarveIncomplete):
                 raise
             except Exception as exc:  # noqa: BLE001 - never fail a run for it
+                _stop_if_source_gone(image_path, exc)
                 LOG.warning("The carve stopped: %s", exc)
                 stats["errors"] += 1
                 stats.setdefault("carve_incomplete",
@@ -1064,10 +1087,18 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
             except Canceled:
                 raise
             except Exception as exc:  # noqa: BLE001 - never fail a run for it
+                _stop_if_source_gone(image_path, exc)
                 LOG.warning("Carving the assembled RAID arrays stopped: %s", exc)
                 stats["errors"] += 1
                 failed_phases.append("raid-carve")
         finished = True
+    except SourceUnavailable as exc:
+        canceled = True
+        stats["source_unavailable"] = str(exc)
+        LOG.warning("STOPPED: the evidence could not be read any more (%s). "
+                    "Keeping the %d file(s) already recovered; this case is "
+                    "INCOMPLETE. Reconnect the drive and run it again.",
+                    exc, len(out.records))
     except Canceled:
         canceled = True
         LOG.warning("canceled -- keeping the %d file(s) already recovered",
@@ -1230,6 +1261,12 @@ def _run_folder_extraction(root: str, out_dir: str, args, opts: dict,
     canceled = False
     try:
         run_folder_engine(root, out, args, stats, progress_cb, cancel_cb)
+    except SourceUnavailable as exc:
+        canceled = True
+        stats["source_unavailable"] = str(exc)
+        LOG.warning("STOPPED: the folder could not be read any more (%s). "
+                    "Keeping the %d file(s) already recovered; this case is "
+                    "INCOMPLETE.", exc, len(out.records))
     except Canceled:
         canceled = True
         LOG.warning("canceled -- keeping the %d file(s) already recovered",

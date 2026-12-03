@@ -408,6 +408,31 @@ def _resume_key(values: dict):
             str(values.get("inode") or ""), size)
 
 
+# The running number in a stored file's name, whatever its prefix: since
+# v2026.11.345 a name says how the file was found (file_, deleted_, carved_,
+# embedded_, cache_, vic_, database_), and cases before it are all recovered_.
+# A resume takes the highest number already used, so a pattern that matched
+# only recovered_ started a newer case's count again at 0.
+_NAME_INDEX = re.compile(
+    r"^(?:deleted_)?(?:recovered|file|deleted|carved|embedded|cache|vic|database)_(\d+)_")
+
+
+# A directory entry's own times; `captured` comes from the file's contents and
+# a carve has it as well as anyone.
+_ENTRY_TIMES = ("mtime", "atime", "ctime", "crtime")
+
+
+def _readings(text) -> dict:
+    """A record's recorded_times as a dict; {} for none or a broken one."""
+    if not text:
+        return {}
+    try:
+        value = json.loads(text) if isinstance(text, str) else dict(text)
+    except (ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 class OutputManager:
     """Writes recovered files, deduplicates by SHA-256, keeps the manifest."""
 
@@ -541,7 +566,7 @@ class OutputManager:
             self.records.append(rec)
             self.by_digest.setdefault(rec.sha256, rec)
             self.seen.setdefault(rec.sha256, rec.out_path)
-            found = re.search(r"recovered_(\d+)_", rec.out_path or "")
+            found = _NAME_INDEX.search(os.path.basename(rec.out_path or ""))
             if found:
                 highest = max(highest, int(found.group(1)))
         for values in dups:
@@ -626,7 +651,7 @@ class OutputManager:
                 # bytes were written twice, and the case quietly
                 # claimed to hold more than it did.
                 self.seen.setdefault(digest, row.get("out_path", ""))
-                found = re.search(r"recovered_(\d+)_", row.get("out_path") or "")
+                found = _NAME_INDEX.search(os.path.basename(row.get("out_path") or ""))
                 if found:
                     highest = max(highest, int(found.group(1)))
         except csv.Error as exc:
@@ -777,7 +802,7 @@ class OutputManager:
         return key is not None and key in self._resumed_keys
 
     def next_index(self) -> int:
-        """Sequential index for recovered_NNNN_* names, matching the
+        """Sequential index for the NNNN in stored names (file_NNNN_*, carved_NNNN_*), matching the
         fat32_core carve output convention."""
         n = self.counter
         self.counter += 1
@@ -855,6 +880,22 @@ class OutputManager:
                 kept.deleted = True
             if duplicate.fs_type and not kept.fs_type:
                 kept.fs_type = duplicate.fs_type
+            # And when it was made: a carve has no dates, and these were left
+            # behind, so a file whose directory entry was read after the carve
+            # had kept it showed its path and no dates (v2026.11.344). Only
+            # where the kept file has none of its own.
+            for field in _ENTRY_TIMES:
+                if getattr(duplicate, field, "") and not getattr(kept, field, ""):
+                    setattr(kept, field, getattr(duplicate, field))
+            theirs = _readings(getattr(duplicate, "recorded_times", ""))
+            if theirs:
+                mine = _readings(getattr(kept, "recorded_times", ""))
+                for key, value in theirs.items():
+                    mine.setdefault(key, value)
+                kept.recorded_times = json.dumps(mine, sort_keys=True)
+            for field in ("inode", "partition"):
+                if getattr(duplicate, field, "") and not getattr(kept, field, ""):
+                    setattr(kept, field, getattr(duplicate, field))
             if duplicate.note and duplicate.note not in (kept.note or ""):
                 kept.note = ((kept.note + " · ") if kept.note else "") \
                     + duplicate.note

@@ -19,6 +19,7 @@ import _sandbox  # noqa: F401 -- program state goes to a temp folder, not the tr
 import contextlib
 import io
 import os
+import re
 import random
 import shutil
 import socket
@@ -173,7 +174,7 @@ try:
                   ", ".join(str(s["categories"]) for s in during))
             check("and its 6 tags", all(s["flags"] == 6 for s in during[2:]))
             check("clicking a file mid-run shows its details, not an error",
-                  "details" in locals() and "recovered_" in details
+                  "details" in locals() and re.search(r"(file|deleted|carved|embedded)_\d{4}_", details)
                   and "Errno" not in details and "No such file" not in details,
                   (locals().get("details") or "")[:90].replace("\n", " "))
             check("a file classified mid-run is saved to the case",
