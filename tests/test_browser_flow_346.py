@@ -207,12 +207,12 @@ try:
             c.querySelector('.sub').textContent.replace(/\\s+/g, ' ').trim()])""")
         own = [n for n in names if n[0] in ("IMG_0001.JPG", "IMG_0002.PNG", "ANIM.GIF")]
         check("a tile shows the file's own name, the stored one in its tooltip",
-              len(own) == 3 and all(n[1].startswith("Stored as file_") for n in own), names[:4])
-        carved = [n for n in names if n[1].startswith("Stored as carved_")]
+              len(own) == 3 and all("\nStored as file_" in n[1] for n in own), names[:4])
+        carved = [n for n in names if "Stored as carved_" in n[1]]
         check("a carved file keeps its stored name, badged carved",
               carved and all(n[0].startswith("carved_") and "carved" in n[2] for n in carved),
               carved[:2])
-        deleted = [n for n in names if n[1].startswith("Stored as deleted_")]
+        deleted = [n for n in names if "Stored as deleted_" in n[1]]
         check("a deleted file is badged deleted", deleted and all("deleted" in n[2] for n in deleted),
               deleted[:2])
         card = page.locator("#gallery .card").nth(2)
@@ -260,6 +260,9 @@ try:
             return {tops, barHeight: Math.round(bar.height),
                     second: cards.find(c => Math.round(c.getBoundingClientRect().top) === tops[1])
                                  ?.getBoundingClientRect().bottom}; }""")
+        wrapped = page.evaluate("""() => [...document.querySelectorAll('#gallery .card .nm')]
+            .filter(n => n.getBoundingClientRect().height > 20).map(n => n.textContent)""")
+        check("a tile's name is one line, so every row is the same height", not wrapped, wrapped)
         check("the categories are one row", rows["barHeight"] < 40, rows["barHeight"])
         check("and two rows of tiles are on screen at 1280 x 720, page at the top",
               len(rows["tops"]) >= 2 and rows["second"] and rows["second"] <= 712, rows)

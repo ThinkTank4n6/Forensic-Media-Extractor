@@ -669,7 +669,7 @@
      gallery reflows without re-rendering a single thumbnail. */
   .gallery { display: grid;
              grid-template-columns: repeat(auto-fill, minmax(var(--tile, 170px), 1fr));
-             gap: 12px; }
+             gap: 10px; }
   .card {
     background: var(--panel-2); border: 1px solid var(--border);
     border-radius: 8px; overflow: hidden; display: flex; flex-direction: column;
@@ -735,9 +735,13 @@
   }
   .thumb.scrubbing .scrubhint { opacity: 0; }
   .thumb .ph { color: var(--muted); font-family: var(--mono); font-size: 22px; }
-  .meta { padding: 8px 10px; font-size: 11px; }
+  .meta { padding: 6px 10px; font-size: 11px; }
+  /* One line, cut short with an ellipsis -- the whole name is the tooltip.
+     Broken over two lines, a longer name made its row taller than the rest,
+     and the gallery's second row fell off a laptop's screen (v2026.11.346). */
   .meta .nm {
-    font-family: var(--mono); font-size: 11px; word-break: break-all;
+    font-family: var(--mono); font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     color: var(--text); margin-bottom: 4px;
   }
   .meta .sub { color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
@@ -791,7 +795,7 @@
   .entry:hover { background: var(--panel-2); }
   .entry.sel { background: var(--panel-2); border: 1px solid var(--accent); }
   .modal-foot { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
-  .summary { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 12px; }
+  .summary { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 6px; }
   .loadbox {
     margin-top: 10px; padding: 10px 12px; border-radius: 6px;
     background: var(--panel-2); border: 1px solid var(--border);

@@ -103,10 +103,32 @@ allocated = [os.path.basename(f["out_path"]) for f in files
              if f["engine"] in ("vendor-fs", "filesystem") and not f.get("deleted")]
 check("an allocated file is file_, not recovered_",
       allocated and all(n.startswith("file_") for n in allocated), allocated)
-walked = [f for f in files if f["engine"] == "vendor-fs"]
+tsk_walked = [f for f in files if f["engine"] == "filesystem"]
+if tsk_walked:
+    # With pytsk3 installed (GitHub's runners have it) NTFS is The Sleuth
+    # Kit's, and the vendored reader is never asked: checked separately below.
+    check("NTFS read by The Sleuth Kit: created, modified and accessed",
+          all(f["mtime"] and f["crtime"] and f["atime"] for f in tsk_walked),
+          [(f["mtime"], f["crtime"], f["atime"]) for f in tsk_walked][:2])
+# The vendored reader's answer, whatever is installed: FME_NO_TSK=1 is how an
+# examiner asks for it (fs_walk.tsk_enabled).
+saved_no_tsk = os.environ.get("FME_NO_TSK")
+os.environ["FME_NO_TSK"] = "1"
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        media_core.run_extraction(ntfs, os.path.join(ROOT, "ntfs-vendored"), mode="fs", workers=1)
+finally:
+    if saved_no_tsk is None:
+        os.environ.pop("FME_NO_TSK", None)
+    else:
+        os.environ["FME_NO_TSK"] = saved_no_tsk
+with open(os.path.join(ROOT, "ntfs-vendored", "manifest.json"), encoding="utf-8") as fh:
+    walked = [f for f in json.load(fh)["files"] if f["engine"] == "vendor-fs"]
 check("NTFS read by the vendored reader: created, modified and accessed",
       walked and all(f["mtime"] and f["crtime"] and f["atime"] for f in walked),
       [(f["mtime"], f["crtime"], f["atime"]) for f in walked][:2])
+check("and named file_, as the vendored reader names them",
+      walked and all(os.path.basename(f["out_path"]).startswith("file_") for f in walked))
 carved = [os.path.basename(f["out_path"]) for f in files if f["engine"] == "carve"]
 check("a carved one is carved_", all(n.startswith("carved_") for n in carved), carved[:3])
 

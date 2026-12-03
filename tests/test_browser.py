@@ -301,10 +301,20 @@ try:
                   f"{recorded} decision(s) in the case")
 
             page.keyboard.press("Control+z")
-            page.wait_for_timeout(600)
-            undone = page.evaluate("Object.keys(decisions || {}).length")
-            check("Ctrl-Z takes it back", undone == before,
-                  f"{undone} left")
+            # Undo is three round trips (what to undo, the undo, the case read
+            # again); a fixed 600 ms passed here and failed on a busy GitHub
+            # runner (Python 3.12, v2026.11.346). Wait for it, then ask the
+            # server what the case holds -- never what a wait happened to see.
+            # Polled from here: wait_for_function evaluates a string, which
+            # the page's Content-Security-Policy (no unsafe-eval) refuses.
+            for _ in range(50):
+                undone = page.evaluate("Object.keys(decisions || {}).length")
+                if undone == before:
+                    break
+                page.wait_for_timeout(200)
+            on_disk = len(api(f"/api/case?job={page.evaluate('jobId')}").get("decisions") or {})
+            check("Ctrl-Z takes it back", undone == before and on_disk == before,
+                  f"{undone} left on the page, {on_disk} in the case")
 
         print("\nthe gallery")
         # Counted *visible*, not merely present. Counting elements that

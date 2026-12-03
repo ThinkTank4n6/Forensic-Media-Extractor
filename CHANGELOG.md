@@ -4,6 +4,31 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.11.347 — v2026.11.346's GitHub run, made green
+
+GitHub's runs of v2026.11.346 failed three checks; none was a fault in what
+the release does, and each check now tests what it says on every machine.
+
+- **The vendored reader's NTFS dates** were checked on a run that, on
+  GitHub's runners (pytsk3 installed), The Sleuth Kit read -- the vendored
+  reader was never asked, and the check found nothing to look at. The run
+  is now made with `FME_NO_TSK=1`, which is how an examiner asks for the
+  vendored reader; where The Sleuth Kit is installed its own dates are
+  checked as well.
+- **Two rows of tiles at 1280 x 720** ended 2 pixels inside the margin the
+  check leaves for other fonts (GitHub's are taller). Room was found rather
+  than the margin given up: a tile's name is now one line with an ellipsis
+  (a longer name broke over two and made its row taller), its whole name
+  and stored name in the tooltip; the summary, the gap between tiles and
+  the caption are a little tighter. The second row now ends about 25 pixels
+  above the window's foot.
+- **Ctrl-Z takes it back** (Python 3.12 only) read the page 600 ms after the
+  key, and undo is three round trips. It now waits for the page and then
+  asks the server. A first attempt used Playwright's wait_for_function with
+  a bare expression, which the page's Content-Security-Policy (no
+  `unsafe-eval`) refuses at once -- so it waited for nothing. **A predicate
+  passed to wait_for_function is always written as a function.**
+
 ## v2026.11.346 — an upgrade keeps the case list; the review screen, from the usability review
 
 The issues of the v2026.11.345 review, most important first, each fixed and

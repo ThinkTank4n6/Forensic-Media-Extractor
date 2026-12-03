@@ -2366,7 +2366,7 @@ function drawGallery(list, total) {
           </div>
         </div>
         <div class="meta">
-          <div class="nm" title="Stored as ${esc(f.name)}">${esc(shownName(f))}</div>
+          <div class="nm" title="${esc(shownName(f))}&#10;Stored as ${esc(f.name)}">${esc(shownName(f))}</div>
           <div class="sub">
             <span>${esc(f.size_human)}</span>
             <span>${foundTags(f)}</span>
