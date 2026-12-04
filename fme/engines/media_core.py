@@ -626,6 +626,32 @@ def live_counts(stats: dict) -> dict:
     }
 
 
+# The options a run is started again with when it is resumed from the case
+# list (v2026.12.349): everything that shapes the run, nothing that is a
+# secret or an object. Kept in the progress note as the run was asked for,
+# so "auto" workers stays "auto" and is decided again for the disk it is
+# resumed on.
+RESUME_OPTIONS = ("mode", "align", "no_deleted", "include_system", "no_dedupe",
+                  "images_only", "videos_only", "max_carve_size", "max_file_size",
+                  "chunk_size", "workers", "databases", "db_freespace",
+                  "max_db_size", "carve_files", "artifacts", "metadata",
+                  "scan_inside", "max_inside_size", "vic_case", "vic_evidence",
+                  "vic_org", "lava_case", "lava_examiner", "kml", "hash_source",
+                  "find_members", "raid_members")
+
+
+def resume_options(options: dict) -> dict:
+    """The part of a run's options a resume starts it with again."""
+    kept = {}
+    for key in RESUME_OPTIONS:
+        if key in options:
+            value = options[key]
+            if isinstance(value, (str, int, float, bool)) or value is None or (
+                    isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                kept[key] = value
+    return kept
+
+
 # Options that change what a run finds, and so must match for a resume.
 RUN_IDENTITY_OPTIONS = ("mode", "align", "images_only", "videos_only",
                         "artifacts", "chunk_size", "max_carve_size",
@@ -644,6 +670,43 @@ def _run_identity(image_path: str, opts: dict, extra_signatures=None) -> dict:
     return {"source": path, "source_size": size,
             **{k: opts.get(k) for k in RUN_IDENTITY_OPTIONS},
             "custom_signatures": custom}
+
+
+def _clear_unless_resumable(out_dir: str) -> None:
+    """A folder or package run's note is not one anything resumes from: it
+    is cleared however the run ended, so a finished case is never offered
+    to be resumed -- which rewrote its sealed manifest.json."""
+    try:
+        clear_progress(out_dir)
+    except Exception:  # noqa: BLE001 - a note left behind is refused by kind
+        pass
+
+
+def source_fingerprint(image_path: str) -> dict:
+    """The size and time of every file of the evidence -- each segment of an
+    E01 or a split set -- so hashes kept from an earlier run are reused only
+    for the same files. The run identity's size is of the first segment
+    alone, which another acquisition at the same path could share."""
+    from fme.engines.engine_common import _segment_family
+    try:
+        if os.path.isdir(image_path) or not os.path.isfile(image_path):
+            return {}
+        folder = os.path.dirname(os.path.abspath(image_path))
+        family = _segment_family(os.path.basename(image_path))
+        names = [os.path.basename(image_path)]
+        if family is not None:
+            pattern, stem, letters = family
+            names = sorted(n for n in os.listdir(folder)
+                           if (m := _segment_family(n)) and m[0] is pattern
+                           and m[1] == stem and m[2] == letters)
+        total, newest = 0, 0
+        for name in names:
+            info = os.stat(os.path.join(folder, name))
+            total += info.st_size
+            newest = max(newest, info.st_mtime_ns)
+        return {"files": len(names), "bytes": total, "newest_mtime_ns": newest}
+    except OSError:
+        return {}
 
 
 def _stop_if_source_gone(image_path: str, exc: BaseException) -> None:
@@ -822,19 +885,35 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
         # files beside them; a later --resume then took those in as orphans
         # of the new run, with no record of where they had been found.
         refuse_existing_case(out_dir)
+    folder_mode = source is None and os.path.isdir(image_path)
+    package_mode = not folder_mode and source is None and is_package(image_path)
     try:
         os.makedirs(out_dir, exist_ok=True)
-        _update_progress(out_dir, lambda old: {**old, "run": identity})
+        asked = resume_options(options)
+        _update_progress(out_dir, lambda old: {
+            **old, "run": identity,
+            # What kind of run: the case list offers to resume an image run
+            # only -- a folder or package run never cleared its note, and
+            # a finished one was offered (v2026.12.349 review).
+            "kind": "folder" if folder_mode else "package" if package_mode else "image",
+            # Kept from the first run when resuming: a resume is asked for
+            # with these, so they are the same anyway.
+            "options": old.get("options") or asked})
     except OSError as exc:
         LOG.warning("Could not record the run in its progress note: %s", exc)
 
-    folder_mode = source is None and os.path.isdir(image_path)
     if folder_mode:
-        return _run_folder_extraction(image_path, out_dir, args, opts, stats,
-                                      started, progress_cb, cancel_cb)
-    if source is None and is_package(image_path):
-        return _run_package_extraction(image_path, out_dir, args, opts, stats,
-                                       started, progress_cb, cancel_cb)
+        try:
+            return _run_folder_extraction(image_path, out_dir, args, opts, stats,
+                                          started, progress_cb, cancel_cb)
+        finally:
+            _clear_unless_resumable(out_dir)
+    if package_mode:
+        try:
+            return _run_package_extraction(image_path, out_dir, args, opts, stats,
+                                           started, progress_cb, cancel_cb)
+        finally:
+            _clear_unless_resumable(out_dir)
 
     owns_reader = source is None
     reader = wrap_source(source, name=os.path.basename(image_path)) if source \
@@ -854,9 +933,35 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
         if progress_cb is not None:
             def hash_progress(done, total):
                 progress_cb(done, total, 0, "hash")
-        stats["evidence"] = evidence_hash.evidence_record(
-            reader, image_path, compute=bool(opts.get("hash_source")),
-            progress=hash_progress, cancel=cancel_cb)
+        earlier = resuming.get("evidence") if phase_skipped(resuming, "hash") else None
+        fingerprint = source_fingerprint(image_path)
+        if earlier is not None and (not fingerprint
+                                    or resuming.get("evidence_of") != fingerprint):
+            LOG.info("The source's files are not the ones the earlier run "
+                     "hashed (size or time differ); hashing again")
+            earlier = None
+        if isinstance(earlier, dict) and opts.get("hash_source"):
+            # A resume does not read the whole source again to hash it: the
+            # interrupted run did, and said what it found. Said so in the
+            # record, with when, rather than presented as hashed now.
+            stats["evidence"] = dict(earlier)
+            stats["evidence"]["note"] = (
+                (earlier.get("note", "") + "; " if earlier.get("note") else "")
+                + f"hashed by the run this one resumed (at {resuming.get('at', 'an earlier time')}); "
+                  "not read again for the resume")
+            LOG.info("Source hashes taken from the run being resumed")
+        else:
+            stats["evidence"] = evidence_hash.evidence_record(
+                reader, image_path, compute=bool(opts.get("hash_source")),
+                progress=hash_progress, cancel=cancel_cb)
+            if opts.get("hash_source") and "computed" in stats["evidence"]:
+                try:
+                    _update_progress(out_dir, lambda old: {
+                        **old, "evidence": stats["evidence"],
+                        "evidence_of": fingerprint})
+                    phase_done(out_dir, "hash")
+                except Exception as exc:  # noqa: BLE001 - only saves a resume time
+                    LOG.debug("source hashes not kept for a resume: %s", exc)
         if stats["evidence"].get("verified") is True:
             LOG.info("Source verified against the acquisition's own hash")
     except Exception as exc:  # noqa: BLE001 - a record, never the run's end
@@ -955,14 +1060,27 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
                         "opened by this program, so their files are reached "
                         "only by the carve, without names.", item["partition"],
                         human(item["offset"]), item["kind"])
+    marked = [unlock.where(u) for u in stats.get("unlocked_volumes") or []]
+    if resuming.get("unlocked"):
+        # Every volume the interrupted run read decrypted must be read
+        # decrypted now: one key of two given, the second volume would be
+        # carved as ciphertext where the first half of the run read it as
+        # plaintext (v2026.12.349 review).
+        missing = [v for v in resuming["unlocked"] if v not in marked]
+        if missing:
+            if owns_reader:
+                reader.close()
+            raise unlock.UnlockUnavailable(
+                "The run being resumed read these volumes decrypted, and the "
+                "key given does not open them: " + "; ".join(missing)
+                + ". Resume with every password or key file it used.")
+    if marked:
+        # So a resume knows to ask for the key again. Where, never with what.
+        _update_progress(out_dir, lambda old: {**old, "unlocked": marked})
     out = OutputManager(out_dir, resume=bool(opts.get("resume")),
                         dedupe=not opts["no_dedupe"], flat=opts["flat"],
                         metadata=opts.get("metadata", True))
     cancel_cb = stop_when_output_fails(out, cancel_cb)
-    if stats.get("unlocked_volumes"):
-        # So a resume knows to ask for the key again. Where, never with what.
-        marked = [unlock.where(u) for u in stats["unlocked_volumes"]]
-        _update_progress(out.outdir, lambda old: {**old, "unlocked": marked})
     canceled = False
     finished = False
     # A phase is recorded as done only when all of it worked. Recording it

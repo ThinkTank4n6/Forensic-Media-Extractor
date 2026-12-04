@@ -819,6 +819,43 @@ desk where a case should never open in view of the room.">
   </div>
 </div>
 
+<div class="modal-overlay" id="resume-key-modal">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-head"><span>Resume an encrypted run</span>
+      <button class="secondary" id="resume-key-close" style="padding:3px 9px;">✕</button></div>
+    <div style="padding:12px 16px 16px; overflow:auto; min-height:0;">
+      <p class="hint" style="margin-top:0;">This run read encrypted volumes.
+        Give every password or recovery key it used, and its key file if it
+        used one: each volume it read decrypted must be read decrypted again.
+        They are used for this run only and never kept.</p>
+      <label>Password or recovery key</label>
+      <input type="password" id="resume-key-password" autocomplete="off">
+      <label style="margin-top:8px;">A second password, if it used two</label>
+      <input type="password" id="resume-key-password2" autocomplete="off">
+      <label style="margin-top:8px;">Key file <span class="hint">(optional)</span></label>
+      <input type="text" id="resume-key-file" placeholder="E:\keys\recovery.bek">
+      <div class="err" id="resume-key-err"></div>
+      <div class="row" style="margin-top:10px;">
+        <button id="resume-key-go">Resume</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="diag-modal">
+  <div class="modal" style="max-width:820px;">
+    <div class="modal-head"><span>Diagnostics</span>
+      <button class="secondary" id="diag-close" style="padding:3px 9px;">✕</button></div>
+    <div style="padding:12px 16px 16px; overflow:auto; min-height:0;">
+      <p class="hint" style="margin-top:0;">This page may not write to the
+        clipboard here: the text is selected, so press Ctrl+C. It can hold
+        case paths and evidence names; read it before sending it.</p>
+      <textarea id="diag-text" readonly spellcheck="false"
+        style="width:100%; height:50vh; font-family:var(--mono); font-size:11.5px;"></textarea>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="settings-modal">
   <div class="modal" style="max-width:620px;">
     <div class="modal-head"><span>Settings</span>

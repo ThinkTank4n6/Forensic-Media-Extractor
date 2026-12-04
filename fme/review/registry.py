@@ -66,6 +66,61 @@ def _now() -> str:
     return _dt.datetime.now().astimezone().replace(microsecond=0).isoformat()
 
 
+
+def _is_package(source: str) -> bool:
+    """A phone extraction or archive, by content where the file is there
+    (a renamed GrayKey export), by name where it is not."""
+    try:
+        from fme.engines.sources import PACKAGE_EXTENSIONS, is_package
+    except Exception:  # noqa: BLE001 - the list works without the engines
+        return source.lower().endswith((".zip", ".tar", ".tgz", ".gz", ".7z",
+                                        ".ufdr", ".ufd", ".ab", ".bz2", ".xz"))
+    try:
+        if os.path.exists(source):
+            return bool(is_package(source))
+    except Exception:  # noqa: BLE001
+        pass
+    return source.lower().endswith(tuple(PACKAGE_EXTENSIONS))
+
+
+def resume_state(out_dir: str) -> dict:
+    """Whether a case's run can be carried on, from its progress note.
+
+    A run leaves its note (run_state.json) when it stops before the end --
+    canceled, the evidence gone, the program closed or a phase failed -- and
+    clears it when it finishes. A note that records the run's source and
+    options (every run since v2026.11.319) can be resumed; one without
+    cannot be told apart from another run's, so it is not offered.
+    """
+    try:
+        with open(os.path.join(out_dir, "run_state.json"), encoding="utf-8") as fh:
+            note = json.load(fh)
+    except (OSError, ValueError):
+        return {"resumable": False}
+    run = note.get("run") if isinstance(note, dict) else None
+    if not isinstance(run, dict) or not run.get("source"):
+        return {"resumable": False}
+    # Only an image run resumes. A folder or package run's note was never
+    # cleared before v2026.12.349, so a finished one was offered -- and
+    # resuming it rewrote its sealed manifest.json. Notes written before
+    # the kind was recorded are judged by their source.
+    kind = note.get("kind")
+    source = str(run.get("source"))
+    if kind is not None and kind != "image":
+        return {"resumable": False}
+    if kind is None and (os.path.isdir(source) or _is_package(source)):
+        return {"resumable": False}
+    reached = ""
+    try:
+        if note.get("phase") == "carve" and int(note.get("total") or 0) > 0:
+            reached = f"the carve had reached {100 * int(note.get('offset') or 0) // int(note['total'])}%"
+    except (TypeError, ValueError):
+        reached = ""
+    done = [p for p in (note.get("phases_done") or []) if isinstance(p, str)]
+    return {"resumable": True, "resume_source": run.get("source", ""),
+            "resume_reached": reached, "resume_done": done,
+            "resume_encrypted": bool(note.get("unlocked"))}
+
 class CaseRegistry:
     """Which cases exist, and where their output folders are."""
 
@@ -128,6 +183,7 @@ class CaseRegistry:
                                                 "manifest.csv")))
             case["has_review"] = os.path.isfile(
                 os.path.join(case["out_dir"], "case.db"))
+            case.update(resume_state(case["out_dir"]))
             case["fingerprint"] = (case.get("fingerprint")
                                    or (fingerprint(case["out_dir"])
                                        if case["present"] else ""))

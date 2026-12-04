@@ -28,7 +28,15 @@ def api_cases():
     """Every case this program has processed."""
     try:
         book = _registry()
-        return jsonify({"ok": True, "path": book.path, "cases": book.cases()})
+        cases = book.cases()
+        # A case with a run going in it is not "stopped": its note is the
+        # live run's (v2026.12.349 review).
+        with JOBS_LOCK:
+            for case in cases:
+                if case.get("resumable") and _core.folder_busy(case["out_dir"]):
+                    case["resumable"] = False
+                    case["running_now"] = True
+        return jsonify({"ok": True, "path": book.path, "cases": cases})
     except (OSError, sqlite3.Error) as exc:
         return error_response(exc)
 
@@ -149,6 +157,91 @@ def api_cases_opening():
     state.pop("started", None)
     state.pop("finished", None)
     return jsonify(dict(state, ok=True))
+
+
+@app.route("/api/case/resume", methods=["POST"])
+def api_case_resume():
+    """Carry on a run that stopped before the end -- canceled, the evidence
+    gone, the program closed -- from the case list (v2026.12.349).
+
+    The run is started again with the options it was started with, kept in
+    its progress note, and the engine's own resume does the rest: phases
+    that finished are skipped, the carve picks up where its note says, and
+    nothing already in the case is stored twice. A note from a different
+    source or different options is refused by the engine, as on the command
+    line. POST {out_dir, passwords?}; answers like /api/start.
+    """
+    from fme.review.registry import resume_state
+    from fme.engines.carving import read_progress
+    data = request.get_json(force=True) or {}
+    out_dir = os.path.abspath((data.get("out_dir") or "").strip())
+    if not data.get("out_dir") or not os.path.isdir(out_dir):
+        return error_response(FileNotFoundError("That case folder is not there."))
+    state = resume_state(out_dir)
+    if not state.get("resumable"):
+        return error_response(ValueError(
+            "This case has nothing to resume: its run finished, or it stopped "
+            "before v2026.11.319, whose notes did not record the run."))
+    with JOBS_LOCK:
+        busy = _core.folder_busy(out_dir)
+    with OPENING_LOCK:
+        opening = any(not v.get("ready") and _core._same_dir(v.get("out_dir") or "", out_dir)
+                      for v in OPENING.values())
+    if busy or opening:
+        return error_response(RuntimeError(
+            f"Not now: {busy or 'the case is being opened'}."), status=409)
+    source = state["resume_source"]
+    if not os.path.exists(source):
+        return error_response(FileNotFoundError(
+            f"The evidence is not at {source}. Reconnect the drive it was on, "
+            f"or put it back where it was, then resume."))
+    if state.get("resume_encrypted") and not data.get("passwords") \
+            and not data.get("key_files"):
+        return jsonify({"ok": False, "needs_key": True,
+                        "error": "This run read encrypted volumes. Give the same "
+                                 "password or key file to resume it."}), 400
+    note = read_progress(out_dir)
+    asked = dict(note.get("options") or {})
+    run = note.get("run") or {}
+    # A note from before v2026.12.349 has the run's identity and not the
+    # rest: what shapes the run is taken from the identity, before anything
+    # is compared, so a run made with mode=fs or another carve size is
+    # resumed with those, not refused for differing from the defaults.
+    for key in media_core.RUN_IDENTITY_OPTIONS:
+        if key not in asked and key in run:
+            asked[key] = run[key]
+    # Said now, not by the run once the page has gone to follow it: a run
+    # resumed with different custom signatures, or a source that has
+    # changed size, is refused by the engine -- and told to start a new
+    # case, when the remedy may be to put the signatures back.
+    differ = _core.resume_mismatch(source, asked, run)
+    if differ:
+        return jsonify({"ok": False, "error": differ}), 409
+    known = _registry().get(out_dir) or {}
+    request_fields = {
+        "mode": asked.get("mode", "both"),
+        "align": asked.get("align") or 1,
+        "workers": asked.get("workers", "auto"),
+        "case_number": asked.get("vic_case") or asked.get("lava_case")
+                       or known.get("case_number", ""),
+        "examiner": asked.get("lava_examiner") or known.get("examiner", ""),
+        "evidence": asked.get("vic_evidence", ""),
+        "auto_vic": bool(asked.get("vic_case")),
+        "auto_lava": bool(asked.get("lava_case")),
+        "passwords": data.get("passwords") or [],
+        "key_files": data.get("key_files") or [],
+    }
+    for key in ("images_only", "videos_only", "no_deleted", "include_system",
+                "no_dedupe", "carve_files", "scan_inside", "artifacts",
+                "databases", "db_freespace", "hash_source", "find_members"):
+        if key in asked:
+            request_fields[key] = bool(asked[key])
+    # Everything else the run was started with, passed as it was: the
+    # request's fields cover what the form shows, not the size limits or a
+    # RAID set's members (v2026.12.349 review).
+    request_fields["_resume_options"] = asked
+    print(f"Resuming {out_dir} from {source}", flush=True)
+    return _core._start_run(request_fields, source, resume_dir=out_dir)
 
 
 @app.route("/api/case/rebuild", methods=["POST"])

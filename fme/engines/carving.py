@@ -729,7 +729,17 @@ def _update_progress(out_dir: str, change) -> None:
             state = change(read_progress(out_dir))
             with open(scratch, "w", encoding="utf-8") as fh:
                 json.dump(state, fh)
-            os.replace(scratch, path)
+            # Windows refuses the rename while anything has the note open --
+            # the case list reading it, a scanner -- so it is tried again
+            # for a moment rather than the phase record being lost.
+            for attempt in range(10):
+                try:
+                    os.replace(scratch, path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.05)
         except (OSError, TypeError, ValueError) as exc:
             # A run is not failed over its own progress note -- including a
             # value json cannot write, which raised TypeError through the

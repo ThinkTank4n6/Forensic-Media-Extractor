@@ -4,6 +4,76 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.349 — resume from the case list; progress in the title bar; Copy diagnostics
+
+The three suggestions from v2026.12.348's review.
+
+- **Resume from the case list.** A case whose run stopped before the end
+  -- canceled, the evidence gone, the program closed, a phase that failed
+  -- says "stopped before the end" on the case list, with how far the
+  carve had got, and has a **Resume** button. Resuming was command-line
+  only. The run is started again in the same case folder with the options
+  it was started with: a run now keeps them in its progress note
+  (`media_core.RESUME_OPTIONS`); a note from an earlier release is resumed
+  from the run's identity, with the interface's defaults for the rest. The
+  engine's own resume does the rest -- finished phases skipped, the carve
+  from its offset, nothing stored twice (`/api/case/resume`,
+  `registry.resume_state`). Evidence that is not where it was is said
+  plainly; an encrypted run asks for its key again.
+- **The source is not hashed twice.** A resumed run took the whole source's
+  hashes again -- an hour more on a 500 GB drive. The first run's hashes are
+  kept in the note when complete and reused, the record saying they are from
+  the run it resumed, and when.
+- **Progress in the title bar.** The window's title -- and the page's tab,
+  and the task bar -- says what the program is doing: the phase, how far,
+  the time left, the speed advice in a few words, and the step of a case
+  being opened (`status_title`, `/api/title`; the window keeps its own
+  title in step, `_keep_title`).
+- **Help → Copy diagnostics.** What is running and the console's last 200
+  lines, to the clipboard -- or, where the page may not use it, shown
+  selected to copy by hand. The console's lines are kept in memory from
+  start-up (`fme/web/diagnostics.py`); nothing is written or sent. It can
+  hold case paths and evidence names, and says so.
+
+Reviewed, and fixed from the review before release:
+- **A finished folder or package case was offered for resuming**, and
+  resuming it rewrote its sealed manifest.json: their runs' notes were
+  never cleared. They are now cleared however those runs end, the note
+  records the run's kind, and only an image run is offered -- older notes
+  judged by their source.
+- **The access key could go into Copy diagnostics**: the console's banner
+  prints the address with it when the program listens beyond this machine.
+  Keys, tokens and passwords in addresses are removed from the text.
+- **A case with a run going in it was offered** ("stopped before the end").
+  It is not, and a resume beside a run, a reprocess or a case being opened
+  is refused.
+- **Options the form does not show were dropped on resume** (size limits, a
+  RAID set's members); they are passed as the note kept them.
+- **A run that cannot be resumed is said before it starts**: changed custom
+  signatures (with what to do) or evidence of another size, instead of the
+  run failing after the page had gone to follow it.
+- **Every volume read decrypted must be read decrypted again**: one key of
+  two let the second volume be carved as ciphertext. The key is asked for
+  in a masked box, never a prompt that shows it, with room for a second
+  password and a key file.
+- **Source hashes are reused only for the same files**: the size and time
+  of every segment, not the first segment's size alone.
+- **A run from an earlier release made with a setting other than the
+  default** (say, carve only) was refused as "different settings": the
+  check compared it with the defaults before the note's own settings were
+  read. They are read first (a second review found it).
+- An older phone-extraction note is judged by the file's content as well as
+  its name, so a renamed export is not offered for resuming.
+- The title's durations round as the page's do; a progress line redrawn
+  with a carriage return is kept as last shown; the note's rename is
+  retried while Windows has it open.
+
+Tests: `tests/test_resume_from_list.py` (a canceled run resumed to the end,
+finding what an uninterrupted run finds, nothing twice; an older note; moved
+evidence; the title; the diagnostics), `tests/test_browser_resume_349.py`
+(the same from the case list in a browser), and the window's title in
+`tests/test_app_window.py`.
+
 ## v2026.12.348 — its own window; screening for every skin tone; the NudeNet add-on; how fast, how long
 
 **A window of its own.** The program opens in a window of its own, as DFX

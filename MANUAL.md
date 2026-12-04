@@ -97,6 +97,20 @@ reopen, which is seconds.
 The window of its own is the same engine again, with no browser furniture
 at all.
 
+### When something goes wrong
+
+- **The title bar** says what the program is doing -- the phase, how far,
+  the time left, any speed advice, and which step a case being opened is
+  on -- so it shows from any view and in the task bar.
+- **Help → Copy diagnostics** copies what is running and the console's
+  last 200 lines, to paste into a message to whoever maintains FME. Where
+  the page may not use the clipboard (a copy served to another machine),
+  the text is shown selected, to copy with Ctrl+C. It can hold case paths
+  and evidence names, as the console does: read it before sending it.
+- **A case that will not open** names the step it is on, and after a
+  minute on one step the console lists what every part of the program is
+  doing. Copy diagnostics then has it.
+
 ### Screening, and the NudeNet add-on
 
 **Screening** (Case data) orders a backlog; it decides nothing.
@@ -224,7 +238,18 @@ pictures into a hearing about the tool.
 
 ## A run that was interrupted
 
-**Continue it rather than starting again:**
+**Continue it rather than starting again.** On the case list, a case whose
+run stopped before the end -- canceled, the evidence gone, the program
+closed, a phase that failed -- says **"stopped before the end"** (with how
+far the carve had got) and has a **Resume** button. Resume starts the run
+again in the same case folder **with the options it was started with**,
+which the run keeps in its progress note; the evidence must be where it
+was (the button's tip says where). If the run read encrypted volumes, it
+asks for the password or key again: they are never kept. The source is not
+hashed a second time: the record says the hashes are from the run it
+resumed, and when.
+
+From the command line:
 
 ```
 python -m fme extract -i <the image> -o <the case folder> --resume

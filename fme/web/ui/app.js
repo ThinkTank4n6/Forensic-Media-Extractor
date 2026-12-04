@@ -558,25 +558,7 @@ $("btn-start").addEventListener("click", async () => {
     $("err").textContent = "Load an image and press Use This Image first.";
     return;
   }
-  $("btn-start").disabled = true;
-  $("btn-cancel").style.display = "inline-block";
-  $("summary").style.display = "none";
-  $("finished").style.display = "none";
-  showSpeedNotes(null);
-  $("manifest-link").style.display = "none";
-  files = [];
-  leavePaged();
-  // A new run is a new case: nothing from the last one -- its grades, its
-  // flags, its categories -- may show against this one's files. The grades
-  // are keyed by hash, so a file this run shares with the last case would
-  // have shown the last case's category until the run finished.
-  decisions = {}; categories = []; caseFlags = []; caseCounts = {};
-  lastCaseLoad = 0;
-  caseGen++;          // any answer still in flight is for the last case
-  caseFor = null;
-  render();
-  $("bar").style.width = "0%";
-  $("status").textContent = "starting…";
+  resetForRun();
   try {
     const d = await api("/api/start", {
       method: "POST", headers: {"Content-Type": "application/json"},
@@ -604,21 +586,146 @@ $("btn-start").addEventListener("click", async () => {
       })
     });
     $("unlock-password").value = "";
-    claimPage();
-    leaveReview();
-    openedCase = null;
-    jobId = d.job_id;
-    hideIfAsked();
-    running = true;
-    lockRunOptions(true);
-    $("job-badge").style.display = "inline-block";
-    $("job-badge").textContent = caseBadge();
-    poll();
+    followRun(d.job_id);
   } catch (e) {
     $("err").textContent = e.message;
     $("btn-start").disabled = false;
     $("btn-cancel").style.display = "none";
   }
+});
+
+// Help → Copy diagnostics (v2026.12.349). To the clipboard when the page
+// may write there; otherwise shown, selected, to copy by hand -- a page
+// served to another machine over plain HTTP is not allowed the clipboard.
+async function copyDiagnostics() {
+  let text;
+  try { text = (await api("/api/diagnostics")).text; }
+  catch (e) { toast(esc(e.message), true); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Diagnostics copied: ${text.split("\n").length.toLocaleString()} lines. ` +
+          `Paste them into a message. They can hold case paths and evidence ` +
+          `names; read them first.`);
+    return;
+  } catch (e) { /* shown below instead */ }
+  const box = $("diag-text");
+  box.value = text;
+  $("diag-modal").classList.add("open");
+  box.focus();
+  box.select();
+}
+
+// The window title says what the program is doing (v2026.12.349), from the
+// server, which also keeps a window of its own titled the same way.
+let titleTimer = null;
+async function refreshTitle() {
+  try {
+    const d = await api("/api/title");
+    if (d.title && document.title !== d.title) document.title = d.title;
+  } catch (e) { /* the title is a convenience */ }
+}
+titleTimer = setInterval(refreshTitle, 2000);
+refreshTitle();
+
+// Ready the page for a run's files: shared by Start and the case list's
+// Resume (v2026.12.349).
+function resetForRun() {
+  $("btn-start").disabled = true;
+  $("btn-cancel").style.display = "inline-block";
+  $("summary").style.display = "none";
+  $("finished").style.display = "none";
+  showSpeedNotes(null);
+  $("manifest-link").style.display = "none";
+  files = [];
+  leavePaged();
+  // A new run is a new case: nothing from the last one -- its grades, its
+  // flags, its categories -- may show against this one's files. The grades
+  // are keyed by hash, so a file this run shares with the last case would
+  // have shown the last case's category until the run finished.
+  decisions = {}; categories = []; caseFlags = []; caseCounts = {};
+  lastCaseLoad = 0;
+  caseGen++;          // any answer still in flight is for the last case
+  caseFor = null;
+  render();
+  $("bar").style.width = "0%";
+  $("status").textContent = "starting…";
+}
+
+function followRun(id) {
+  claimPage();
+  leaveReview();
+  openedCase = null;
+  jobId = id;
+  hideIfAsked();
+  running = true;
+  lockRunOptions(true);
+  $("job-badge").style.display = "inline-block";
+  $("job-badge").textContent = caseBadge();
+  poll();
+}
+
+// Carry on a run that stopped before the end, from the case list. The
+// server starts it again with the options it was started with; phases that
+// finished are skipped and the carve picks up where it was.
+async function resumeCase(outDir, label) {
+  if (running) {
+    toast("A run is going. Let it finish, or cancel it, before resuming another.", true);
+    return;
+  }
+  if (!confirm(`Resume ${label}?\n\nThe run carries on with the options it ` +
+               `was started with. What it already found stays; phases that ` +
+               `finished are not run again.`)) return;
+  let d;
+  try {
+    d = await askResume({out_dir: outDir});
+  } catch (e) {
+    if (!/encrypt/i.test(e.message)) { toast(esc(e.message), true); return; }
+    // The key is asked for in a masked box, never a prompt() that shows it.
+    resumeKeyFor = {outDir, label};
+    for (const id of ["resume-key-password", "resume-key-password2", "resume-key-file"])
+      $(id).value = "";
+    $("resume-key-err").textContent = "";
+    $("resume-key-modal").classList.add("open");
+    $("resume-key-password").focus();
+    return;
+  }
+  startedResume(d, outDir, label);
+}
+
+let resumeKeyFor = null;
+const askResume = body => api("/api/case/resume", {method: "POST",
+  headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+
+function startedResume(d, outDir, label) {
+  newExtraction();
+  clearHint();
+  resetForRun();
+  followRun(d.job_id);
+  // The badge names the case being resumed, not whatever the form holds.
+  openedCase = {out_dir: outDir, case_number: label};
+  $("job-badge").textContent = caseBadge();
+  $("status").textContent = "resuming, with the options the run was started with…";
+  toast(`Resuming ${esc(label)}. The options on this form are not the ones ` +
+        `it uses: it carries on with those it was started with.`);
+}
+
+$("resume-key-close").addEventListener("click", () => {
+  $("resume-key-modal").classList.remove("open");
+  for (const id of ["resume-key-password", "resume-key-password2"]) $(id).value = "";
+});
+$("resume-key-go").addEventListener("click", async () => {
+  if (!resumeKeyFor) return;
+  const passwords = ["resume-key-password", "resume-key-password2"]
+    .map(id => $(id).value).filter(Boolean);
+  const keyFile = $("resume-key-file").value.trim();
+  try {
+    const d = await askResume({out_dir: resumeKeyFor.outDir, passwords,
+                               key_files: keyFile ? [keyFile] : []});
+    for (const id of ["resume-key-password", "resume-key-password2"]) $(id).value = "";
+    $("resume-key-modal").classList.remove("open");
+    startedResume(d, resumeKeyFor.outDir, resumeKeyFor.label);
+    resumeKeyFor = null;
+  } catch (e) { $("resume-key-err").textContent = e.message; }
 });
 
 $("btn-cancel").addEventListener("click", async () => {
@@ -3820,6 +3927,10 @@ async function loadCases() {
               // its folder and its files behind and only the summary
               // missing, which used to read as "folder missing" and gave
               // an examiner no reason to look inside.
+              (c.resumable
+                ? ` <span class="tag del">stopped before the end` +
+                  (c.resume_reached ? ` — ${esc(c.resume_reached)}` : "") +
+                  `</span>` : "") +
               (c.present ? ""
                 : c.unfinished
                   ? ` <span class="tag del">unfinished — ` +
@@ -3838,6 +3949,9 @@ async function loadCases() {
             <div class="stat"><strong>${c.categorized.toLocaleString()}</strong>graded</div>
             <div class="stat">${esc((c.last_opened || c.created_at).slice(0, 10))}
               <br>${esc(c.examiner || "")}</div>
+            ${c.resumable ? `<button class="secondary" data-resume="${esc(c.out_dir)}"
+                    data-label="${esc(title)}"
+                    title="Carry the run on from where it stopped, with the options it was started with. The evidence must be where it was: ${esc(c.resume_source || "")}">Resume</button>` : ""}
             ${c.present ? `<button class="opencase" data-open-btn="${esc(c.out_dir)}"
                     title="Open this case: its files and your gradings are read back. Nothing is carved or hashed again.">Open</button>` : ""}
             <button class="secondary tiny" data-forget="${esc(c.out_dir)}"
@@ -3862,6 +3976,11 @@ async function loadCases() {
         if (e.target.dataset.forget !== undefined) return;
         if (el.classList.contains("missing")) return;
         openCase(el.dataset.open);
+      }));
+    $("cases-list").querySelectorAll("[data-resume]").forEach(b =>
+      b.addEventListener("click", e => {
+        e.stopPropagation();
+        resumeCase(b.dataset.resume, b.dataset.label);
       }));
     $("cases-list").querySelectorAll("[data-open-btn]").forEach(b =>
       b.addEventListener("click", e => {
@@ -4115,6 +4234,12 @@ function ribbonDefinition() {
         {label: "What is installed", glyph: "✇", tip: "What this machine can actually do: which libraries are present and which evidence formats they make readable.", go: showInstalled},
       ]},
       {name: "Help", items: [
+        {label: "Copy diagnostics", glyph: "⧉",
+         tip: "Copies what the program is doing now and the console's last " +
+              "200 lines, to paste to whoever maintains FME. It can hold " +
+              "case paths and evidence names, as the console does: read it " +
+              "before sending it anywhere.",
+         go: copyDiagnostics},
         {label: "Manual", glyph: "?", tip: "The full manual for this program.",
          go: () => window.open("/manual", "_blank", "noopener")},
         {label: "What it does not do", glyph: "⚖",
@@ -4737,6 +4862,8 @@ async function nudenetAction(body, busy) {
       $(id).disabled = false;
   }
 }
+
+$("diag-close").addEventListener("click", () => $("diag-modal").classList.remove("open"));
 
 $("set-nudenet-download").addEventListener("click", () =>
   nudenetAction({action: "download"}, "Downloading from PyPI and checking it…"));

@@ -172,6 +172,28 @@ def main():
         with media_gui.JOBS_LOCK:
             media_gui.JOBS.pop("w348", None)
 
+        print("The title bar:")
+        titled = []
+        fake = types.SimpleNamespace(set_title=titled.append)
+        media_gui.WINDOW_STATE["closed"] = False
+        with media_gui.JOBS_LOCK:
+            media_gui.JOBS["title349"] = {"status": "running", "phase": "filesystem",
+                                          "done": 40, "total": 100, "path": "/x.E01"}
+        keeper = threading.Thread(target=media_gui._keep_title, args=(fake, 0.1), daemon=True)
+        keeper.start()
+        time.sleep(0.35)
+        with media_gui.JOBS_LOCK:
+            media_gui.JOBS.pop("title349", None)
+        time.sleep(0.35)
+        media_gui.WINDOW_STATE["closed"] = True
+        keeper.join(2)
+        check("the window's title follows the run",
+              any("walk 40%" in t for t in titled), titled[:2])
+        check("and goes back to the program's name", titled
+              and titled[-1].startswith("Forensic Media Extractor"), titled[-1:])
+        check("set only when it changes", len(titled) == 2, len(titled))
+        check("and the keeper stops with the window", not keeper.is_alive())
+
         print("Screening in a request:")
         stop = threading.Event()
         with media_gui.LONG_REQUESTS_LOCK:

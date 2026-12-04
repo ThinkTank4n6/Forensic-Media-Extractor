@@ -355,7 +355,7 @@ class _QuietRequests(logging.Filter):
     """
 
     NOISY = ("/api/status", "/api/active", "/api/file", "/api/capabilities",
-             "/api/browse", "/api/sources")
+             "/api/browse", "/api/sources", "/api/title")
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
@@ -2545,7 +2545,13 @@ def api_start():
             "Load the image and press Use This Image before extracting."))
     if not os.path.exists(path):
         return error_response(FileNotFoundError(f"No such file: {path}"))
+    return _start_run(data, path)
 
+
+def _start_run(data: dict, path: str, resume_dir: str = ""):
+    """Start a run of `path` from a Start request's fields. With
+    `resume_dir`, carry on the interrupted run in that case folder instead
+    of starting a new case (the case list's Resume, v2026.12.349)."""
     # Encrypted volumes: passwords and key-file paths for this run only. Held
     # by the run's own thread and nowhere else -- not in JOBS, which the page
     # reads back, and not in anything remembered for the next run.
@@ -2564,7 +2570,14 @@ def api_start():
         return error_response(exc)
     data.pop("passwords", None)
 
-    options = {}
+    options = {"resume": True} if resume_dir else {}
+    if resume_dir:
+        # The rest of what the run was started with (the size limits, a
+        # RAID set's members), as the note kept it.
+        supported = getattr(media_core, "DEFAULT_OPTIONS", {})
+        for key, value in (data.get("_resume_options") or {}).items():
+            if key in supported and key not in ("resume", "overwrite"):
+                options[key] = value
     mode = data.get("mode", "both")
     if mode not in ("both", "fs", "carve"):
         return error_response(ValueError("mode must be both, fs or carve"))
@@ -2638,14 +2651,15 @@ def api_start():
     # had rebound it, so two Starts at once with different folders could
     # each put its case in the other's -- and a Start refused below as busy
     # had already moved every later job's folder.
-    root = (data.get("output_root") or "").strip()
+    root = "" if resume_dir else (data.get("output_root") or "").strip()
     try:
-        job_root = checked_output_root(root) if root else checked_output_root(OUT_ROOT)
+        job_root = (os.path.dirname(resume_dir) if resume_dir else
+                    checked_output_root(root) if root else checked_output_root(OUT_ROOT))
     except (OSError, PermissionError) as exc:
         return error_response(exc)
 
     job_id = uuid.uuid4().hex
-    out_dir = os.path.join(job_root, job_id)
+    out_dir = resume_dir or os.path.join(job_root, job_id)
     cancel = threading.Event()
     vic_source = _is_vic_source(path)
     if vic_source and not case_number:
@@ -2657,8 +2671,8 @@ def api_start():
     # go, so a release could land in between -- it found no running job,
     # told the examiner the image was let go, and this run then started on it.
     with ACTIVE_LOCK, JOBS_LOCK:
-        if not ACTIVE["path"] or \
-                os.path.abspath(ACTIVE["path"]) != os.path.abspath(path):
+        if not resume_dir and (not ACTIVE["path"] or
+                               os.path.abspath(ACTIVE["path"]) != os.path.abspath(path)):
             return error_response(ValueError(
                 "The image was released before the run could start. Load it "
                 "and press Use This Image again."), status=409)
@@ -2667,6 +2681,14 @@ def api_start():
             return error_response(RuntimeError(
                 f"This image is already being extracted (job {busy})."),
                 status=409)
+        if resume_dir:
+            # One writer in a case folder at a time: two resumes, a resume
+            # beside a run still going, or one beside a reprocess, would
+            # write one case twice.
+            busy_now = folder_busy(resume_dir)
+            if busy_now:
+                return error_response(RuntimeError(f"Not now: {busy_now}."),
+                                      status=409)
         if root:
             # Remembered for the next job only once this one is accepted.
             _remember_output_root(job_root)
@@ -2823,6 +2845,37 @@ PREVIEWABLE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "avif",
                "mp4", "webm", "mov", "ogv"}
 
 
+def resume_mismatch(source: str, asked: dict, run: dict) -> str:
+    """Why the engine would refuse to resume this note now, or ""."""
+    opts = dict(media_core.DEFAULT_OPTIONS)
+    opts.update({k: v for k, v in asked.items() if k in opts})
+    with SIG_LOCK:
+        stored = list(CUSTOM_SIGNATURES)
+    signatures = []
+    for raw in stored:
+        try:
+            signatures.append(_build_signature(
+                raw.get("ext", ""), raw.get("header_hex", ""),
+                raw.get("footer_hex", ""), int(raw.get("max_size") or 64 * 1024 * 1024)))
+        except (ValueError, TypeError):
+            continue
+    now = media_core._run_identity(source, opts, signatures)
+    changed = sorted(k for k in set(run) | set(now)
+                     if k in run and run.get(k) != now.get(k))
+    if not changed:
+        return ""
+    if changed == ["custom_signatures"]:
+        return ("The custom carve signatures have changed since this run "
+                "started. Put them back as they were (File → Custom "
+                "Signatures) to resume it, or start a new case.")
+    if "source_size" in changed:
+        return (f"The evidence at {source} is not the size it was when this run "
+                f"started, so it is not the same evidence. Resume needs the "
+                f"same file.")
+    return ("This run was started with different settings ("
+            + ", ".join(changed) + "); it cannot be resumed with these.")
+
+
 def _pace_of(job_id: str, job: dict) -> dict:
     """The running job's speed and estimate, as of now.
 
@@ -2839,6 +2892,121 @@ def _pace_of(job_id: str, job: dict) -> dict:
         return {"rate": None, "eta": None}
     return {"rate": speed["rate"] if job.get("phase") in BYTE_PHASES else None,
             "eta": speed["eta"]}
+
+
+_PHASE_WORDS = {"filesystem": "walk", "carve": "carve", "hash": "hashing",
+                "counting": "listing files", "starting": "starting"}
+
+
+def _short_advice(notes) -> str:
+    """The speed advice, in a few words for a title bar."""
+    words = []
+    for note in notes or []:
+        if "same hard drive" in note:
+            words.append("case on the evidence drive")
+        elif "spinning" in note:
+            words.append("evidence on a spinning drive")
+    return ", ".join(dict.fromkeys(words))
+
+
+def status_title() -> str:
+    """The window's title, from what the program is doing now (v2026.12.349).
+
+    The status line is on the extraction view and the open progress on the
+    case list; the title is on screen whatever view is open -- and in the
+    task bar. One source for both the page's tab title and the window's.
+    """
+    base = f"Forensic Media Extractor {media_core.RELEASE}"
+    with JOBS_LOCK:
+        running = [(jid, dict(job)) for jid, job in JOBS.items()
+                   if job.get("status") == "running"]
+    parts = []
+    for jid, job in running[:1]:
+        phase = job.get("phase") or "running"
+        bit = _PHASE_WORDS.get(phase, phase)
+        if job.get("total"):
+            bit += f" {_half_up(100 * min(job.get('done') or 0, job['total']) / job['total'])}%"
+        speed = _pace_of(jid, job)
+        if speed.get("eta") is not None:
+            bit += f", about {_rough_duration(speed['eta'])} left"
+        parts.append(bit)
+        advice = _short_advice(job.get("notes"))
+        if advice:
+            parts.append("\u26a0 " + advice)
+    if len(running) > 1:
+        parts.append(f"{len(running)} runs")
+    with OPENING_LOCK:
+        opening = [dict(v) for v in OPENING.values() if not v.get("ready")]
+    for state in opening[:1]:
+        step = state.get("detail") or state.get("stage") or "starting"
+        waited = time.time() - (state.get("started") or time.time())
+        parts.append(f"opening a case: {step.lower()}"
+                     + (f" ({waited:.0f} s)" if waited > 20 else ""))
+    return " \u00b7 ".join(parts + [base]) if parts else base
+
+
+def _half_up(x: float) -> int:
+    """Math.round, as the page rounds: Python's round() takes a half to the
+    even number, so the title said "2 min" where the page said "3 min"."""
+    return int(x + 0.5)
+
+
+def _rough_duration(seconds: float) -> str:
+    """As the page says it (app.js durationText)."""
+    if seconds < 90:
+        return "a minute"
+    minutes = _half_up(seconds / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, rest = divmod(minutes, 60)
+    if hours >= 48:
+        return f"{_half_up(hours / 24)} days"
+    if hours >= 10:
+        return f"{_half_up(minutes / 60)} h"
+    tens = _half_up(rest / 10) * 10
+    if tens == 60:
+        return f"{hours + 1} h"
+    return f"{hours} h {tens} min" if tens else f"{hours} h"
+
+
+def _lines_asked(value) -> int:
+    try:
+        return max(1, min(2000, int(value or 200)))
+    except (TypeError, ValueError):
+        return 200
+
+
+@app.route("/api/title")
+def api_title():
+    return jsonify({"ok": True, "title": status_title()})
+
+
+@app.route("/api/diagnostics")
+def api_diagnostics():
+    """Help → Copy diagnostics: what the program is doing and the console's
+    last lines, for the examiner to paste to whoever maintains it."""
+    from fme.web import diagnostics
+    jobs, opening = [], []
+    with JOBS_LOCK:
+        for jid, job in JOBS.items():
+            if job.get("status") in ("running", "starting") or job.get("error"):
+                jobs.append({"id": jid[:8], "status": job.get("status"),
+                             "phase": job.get("phase"), "done": job.get("done"),
+                             "total": job.get("total"), "path": job.get("path"),
+                             "error": job.get("error") or ""})
+    with OPENING_LOCK:
+        for jid, state in OPENING.items():
+            if not state.get("ready"):
+                opening.append({"id": jid[:8], "stage": state.get("stage"),
+                                "detail": state.get("detail", ""),
+                                "for_s": round(time.time() - (state.get("started") or time.time())),
+                                "case": state.get("out_dir", "")})
+    text = diagnostics.report({"release": media_core.RELEASE,
+                               "state_dir": STATE_DIR, "output_root": OUT_ROOT,
+                               "window": WINDOW_STATE.get("mode", "browser"),
+                               "jobs": jobs, "opening": opening},
+                              count=_lines_asked(request.args.get("lines")))
+    return jsonify({"ok": True, "text": text})
 
 
 def apply_screening(entry: dict, found: dict) -> None:
@@ -4084,6 +4252,9 @@ LONG_REQUESTS: dict = {}
 LONG_REQUESTS_LOCK = threading.Lock()
 
 
+WINDOW_STATE: dict = {"mode": "browser"}
+
+
 def running_jobs() -> list:
     """The runs still going, as (job id, what it is reading), and any long
     piece of work running inside a request (a screening scan)."""
@@ -4156,6 +4327,22 @@ def _closing_guard(window, webview_module=None):
             threading.Thread(target=finish, name="close-window", daemon=True).start()
         return False
     return closing
+
+
+def _keep_title(window, every: float = 2.0) -> None:
+    """The window's title kept to what the program is doing (status_title),
+    so a run's progress and the speed advice are in the title bar -- and the
+    task bar -- whatever view is open (v2026.12.349)."""
+    shown = None
+    while not WINDOW_STATE.get("closed"):
+        try:
+            title = status_title()
+            if title != shown and hasattr(window, "set_title"):
+                window.set_title(title)
+                shown = title
+        except Exception:  # noqa: BLE001 - a window going away
+            pass
+        time.sleep(every)
 
 
 def _ask_yes_no(title: str, question: str, window=None) -> bool:
@@ -4249,8 +4436,15 @@ def serve_in_window(flask_app, host: str, port: int, title: str,
             events.closing += _closing_guard(window, webview)
         print("Opening in its own window. Closing it -- or this console -- "
               "ends the program.", flush=True)
-        webview.start(private_mode=False)
+        WINDOW_STATE.update(mode="window", closed=False)
+        threading.Thread(target=_keep_title, args=(window,), daemon=True,
+                         name="window-title").start()
+        try:
+            webview.start(private_mode=False)
+        finally:
+            WINDOW_STATE["closed"] = True
     except Exception as exc:  # noqa: BLE001 - no WebView2, no toolkit
+        WINDOW_STATE["mode"] = "browser (the window would not open)"
         print(f"The window would not open ({str(exc)[:160]}). Opening the "
               f"browser instead; this console keeps the program running.",
               flush=True)
@@ -4337,6 +4531,11 @@ def main() -> None:
         except BrokenPipeError:  # piping into head/less closes stdout early
             os._exit(0)
         return
+
+    # The console's lines kept from here on -- the banner below included --
+    # for Help → Copy diagnostics (v2026.12.349).
+    from fme.web import diagnostics
+    diagnostics.install()
 
     DEFAULT_IMAGE_PATH = os.path.abspath(args.image) if args.image else ""
     request_guard.allow(app, args.host)
