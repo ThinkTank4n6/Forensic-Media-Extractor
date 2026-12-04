@@ -210,6 +210,8 @@ summary = media_core.run_extraction("case.E01", "./out", mode="both")
 - `winsearch.py` — naming cached thumbnails from a Windows Search index.
 - `imaging.py` — the one place an image is opened: HEIC, truncation, warnings.
 - `screening.py` — skin-tone proportion and face counts, for ordering a backlog.
+- `explicit.py` — the NudeNet add-on (installed by the examiner, never shipped).
+- `disk_kind.py` — whether the evidence is on a spinning disk; `pace.py` — speed and time left.
 - `frame_match.py` — matching stills to the videos they came from.
 - `protocol.py` — the hand-over report; `docx_parts.py` — the Word pieces.
 - `export_files.py` — handing over the files themselves, verified.
@@ -801,6 +803,47 @@ though it had. Now:
 
 Verified against a 316 MB image: a run interrupted by a simulated refresh
 mid-carve was rejoined at the same byte offset and ran to completion.
+
+### How fast, and how long
+
+The status line says how far a run has come, how fast it is reading and
+about how long is left: `walking file systems — 40%, 23,456 of 57,000
+files, 5,000 recovered · 85 MB/s · about 2 h 10 min left`. The case badge
+at the top carries the percentage and the estimate, so a run watched from
+the gallery shows them too.
+
+- **The walk lists what it will read first** ("listing the files to walk"):
+  directory entries only, no file opened, so its progress can be measured
+  in bytes against a total. A large file the walk only glances at (a
+  virtual disk, a page file: too large to look inside, and not media or a
+  database by name) counts as its header, so skipping it does not look
+  like reading it. A listing that would take more than five minutes is
+  given up and the walk shows a count with no total, as before
+  (`FME_COUNT_SECONDS` changes the limit). The Sleuth Kit's walk is
+  measured this way; the vendored reader's walk and the FAT fallback show
+  a count.
+- **The estimate is from the last three minutes**, not from the start, and
+  is not given until a phase has run for twenty seconds: an early guess is
+  worse than none. It is worked out when the page asks, so a phase that
+  goes quiet (one large database searched for an hour) slows on screen,
+  and after a minute with no progress the estimate is withdrawn rather than
+  left standing. It is for the phase under way -- the badge names it
+  ("walk 40%") -- not the whole run. It is rounded the way a person would
+  say it.
+- **Speed advice.** When the evidence is on a spinning hard drive, Auto
+  carves with 4 workers instead of one per core, and a note under the
+  status line says so; it also says when the case is being written to the
+  same hard drive the evidence is read from. Windows is asked whether the
+  disk pays a seek penalty, Linux whether it is rotational (virtual, loop,
+  device-mapper, md and USB-bridged disks are not asked: their answer is
+  not about the disk); anything else is "unknown" and changes nothing. A
+  disk can answer wrongly -- a USB enclosure, a virtual machine: set
+  `FME_ASSUME_DISK=spinning` (or `solid`) to say what it is, or choose the
+  worker count. None of this changes what a run finds.
+- **Unreadable files and other errors are counted apart.** "Unreadable" is
+  files whose data could not be read; "other errors" are the rest (a
+  damaged database, an entry The Sleuth Kit could not list). Each is a
+  warning in the log, naming the file.
 
 ### Knowing when it has actually finished
 

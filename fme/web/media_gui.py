@@ -84,6 +84,7 @@ from fme.engines import edit_match
 from fme.engines import frame_match
 from fme.engines import imaging
 from fme.engines import screening
+from fme.engines.pace import Pace
 from fme.engines import similarity
 from fme.engines import video_frames
 from fme.exports import lava_launch
@@ -686,6 +687,8 @@ SIG_LOCK = threading.Lock()
 
 # How often a running job reads the files it has found into the page.
 LIVE_REFRESH_SECONDS = float(os.environ.get("FME_LIVE_REFRESH") or 4.0)
+# Phases whose progress counts bytes of evidence, so a rate is a read speed.
+BYTE_PHASES = frozenset({"carve", "hash", "filesystem"})
 
 # .json: a Project VIC export with its media beside it opens as a case.
 IMAGE_EXTENSIONS = {".img", ".dd", ".raw", ".e01", ".e02", ".ex01", ".l01",
@@ -1367,6 +1370,54 @@ def _refresh_texture_renders(job_id: str) -> dict:
             "not_removed": len(kept)}
 
 
+STUCK_SECONDS = 60
+
+
+def _restore_steps(job_id: str, out_dir: str):
+    """step(name): say the restore has reached `name`, and print in the
+    console how long the step before it took when that was more than a few
+    seconds. step(None) ends the last one. The page's stage stays "Restoring
+    earlier work on the case", with the step under it as its detail."""
+    state = {"name": None, "at": time.time(), "timer": None}
+
+    def stuck(name, began):
+        # Still on the same step a minute later: say what every thread of
+        # the program is doing, so a hang names its own cause. An examiner
+        # saw this stage sit with an empty console and nothing to send.
+        if state["name"] != name or state["at"] != began:
+            return
+        print(f"[open] {os.path.basename(out_dir)}: still {name.lower()} after "
+              f"{STUCK_SECONDS} s. What each part of the program is doing "
+              f"(send this to whoever maintains FME):", file=sys.stderr, flush=True)
+        import traceback
+        names = {t.ident: t.name for t in threading.enumerate()}
+        for ident, frame in sys._current_frames().items():
+            print(f"\nThread {names.get(ident, ident)}:", file=sys.stderr)
+            print("".join(traceback.format_stack(frame)), file=sys.stderr, end="")
+        sys.stderr.flush()
+
+    def step(name):
+        now = time.time()
+        if state["timer"] is not None:
+            state["timer"].cancel()
+            state["timer"] = None
+        if state["name"] and now - state["at"] > 5:
+            print(f"[open] {os.path.basename(out_dir)}: {state['name'].lower()} "
+                  f"took {now - state['at']:.0f} s", flush=True)
+        state["name"], state["at"] = name, now
+        if name:
+            timer = threading.Timer(STUCK_SECONDS, stuck, args=(name, now))
+            timer.daemon = True
+            timer.start()
+            state["timer"] = timer
+        if name:
+            _opening(job_id, stage="Restoring earlier work on the case",
+                     detail=name, done=0, total=0, unit="")
+        else:
+            _opening(job_id, detail="")
+    return step
+
+
 def _open_case(out_dir: str, job_id: str) -> dict:
     """A finished case turned back into a job: what /api/cases/open answers.
     Progress goes to OPENING[job_id] when the page is polling for it."""
@@ -1401,23 +1452,32 @@ def _open_case(out_dir: str, job_id: str) -> dict:
             "_cancel": threading.Event(), "reopened": True,
         }
         LAST_JOB["id"] = job_id
+    # Each step of the restore says what it is doing, on the page and -- when
+    # it is slow -- in the console. "Restoring earlier work on the case" sat
+    # on screen with nothing to say which part was waiting (v2026.12.348).
+    step = _restore_steps(job_id, out_dir)
+    step("Letting go of earlier copies of the case")
     _release_older_copies(out_dir, job_id)
+    step("Opening the case database")
+    case = _case_for(job_id)
+    step("Checking texture previews made by an older decoder")
     _refresh_texture_renders(job_id)
     # Bring back what earlier sessions worked out, so a reopened case is
     # where it was left rather than where it started.
-    case = _case_for(job_id)
     restored = {}
     if case is not None:
+        step("Reading back hash-set matches")
         matches = case.derived("hash_matches")
+        step("Reading back similarity groups")
         similarity_rows = case.derived("similarity")
+        step("Reading back screening scores")
         screened = case.derived("screening")
+        step("Putting earlier results on the files")
         if screened:
             for entry in JOBS[job_id]["files"]:
                 found = screened.get(entry.get("sha256"))
                 if found:
-                    entry["skin"] = found.get("skin")
-                    entry["skin_band"] = found.get("band") or ""
-                    entry["faces"] = found.get("faces", -1)
+                    apply_screening(entry, found)
         restored = {"hash_matches": len(matches),
                     "similarity": len(similarity_rows)}
         with JOBS_LOCK:
@@ -1450,6 +1510,7 @@ def _open_case(out_dir: str, job_id: str) -> dict:
                         entry["similar_count"] = sizes.get(row.get("group"), 1)
             _entries_changed(job_id)
 
+    step(None)
     # The tiles, made ahead from now on: a case opened from the list had
     # every one made while the examiner waited for its page (v2026.11.326).
     _start_prefill(job_id)
@@ -2137,6 +2198,7 @@ def api_job_current():
         if job is None:
             return jsonify({"ok": True, "job_id": None, "status": None})
         payload = {k: v for k, v in job.items() if not k.startswith("_")}
+    payload.update(_pace_of(job_id, payload))
     held = payload.get("files") or []
     payload["files_known"] = len(held)
     if _paged(len(held)):
@@ -2531,12 +2593,14 @@ def api_start():
     if data.get("workers") is not None:
         workers = data["workers"]
         if workers == "auto":
-            workers = media_core.default_workers() if hasattr(
-                media_core, "default_workers") else 1
-        try:
-            options["workers"] = max(1, int(workers))
-        except (TypeError, ValueError):
-            return error_response(ValueError("workers must be a number or 'auto'"))
+            # Left to the run, which looks at the disk the evidence is on as
+            # well as the cores: a spinning drive gets fewer (v2026.12.348).
+            options["workers"] = "auto"
+        else:
+            try:
+                options["workers"] = max(1, int(workers))
+            except (TypeError, ValueError):
+                return error_response(ValueError("workers must be a number or 'auto'"))
         if "workers" not in getattr(media_core, "DEFAULT_OPTIONS", {}):
             options.pop("workers")  # older core: run single-process
     if data.get("align"):
@@ -2610,7 +2674,11 @@ def api_start():
                         "examiner": examiner_name, "case_number": case_number,
                         "recovered": 0, "phase": "starting", "files": [],
                         "summary": None, "error": None, "path": path,
-                        "out_dir": out_dir, "_cancel": cancel}
+                        "out_dir": out_dir, "_cancel": cancel,
+                        # How fast, and how long left: worked out when the
+                        # page asks, so a phase that has gone quiet slows on
+                        # screen instead of freezing (v2026.12.348).
+                        "_pace": Pace()}
 
     def run():
         # Files are read back from the manifest as the run writes it, so the
@@ -2618,6 +2686,8 @@ def api_start():
         # On a large exhibit that is the difference between watching a run
         # work and wondering whether it has hung.
         live = {"at": 0.0}
+        with JOBS_LOCK:
+            pace = JOBS[job_id]["_pace"]
         tail = _ManifestTail(os.path.join(out_dir, "manifest.csv"))
         # Checked against the hash store as files arrive, when there is a
         # store or a stash to ask (v2026.11.336).
@@ -2648,9 +2718,12 @@ def api_start():
                 checker.add(records)
 
         def progress(done, total, recovered, phase, stats=None):
+            pace.feed(done, total, phase)
             with JOBS_LOCK:
                 JOBS[job_id].update(done=done, total=total,
                                     recovered=recovered, phase=phase)
+                if stats and stats.get("speed_notes"):
+                    JOBS[job_id]["notes"] = list(stats["speed_notes"])
                 # What the run has actually done so far, so a long run can
                 # be watched rather than guessed at.
                 if stats:
@@ -2750,6 +2823,39 @@ PREVIEWABLE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "avif",
                "mp4", "webm", "mov", "ogv"}
 
 
+def _pace_of(job_id: str, job: dict) -> dict:
+    """The running job's speed and estimate, as of now.
+
+    Only for the phases that count bytes against a total: a walk with no
+    total counts files, and a rate of files is not a read speed. Nothing
+    for a job that is not running.
+    """
+    with JOBS_LOCK:
+        pace = (JOBS.get(job_id) or {}).get("_pace")
+    if pace is None or job.get("status") != "running":
+        return {"rate": None, "eta": None}
+    speed = pace.snapshot()
+    if speed["phase"] != job.get("phase") or not speed["total"]:
+        return {"rate": None, "eta": None}
+    return {"rate": speed["rate"] if job.get("phase") in BYTE_PHASES else None,
+            "eta": speed["eta"]}
+
+
+def apply_screening(entry: dict, found: dict) -> None:
+    """A screening result onto a gallery entry: the skin-tone measurement,
+    the face count, and the NudeNet add-on's finding when it ran."""
+    entry["skin"] = found.get("skin")
+    entry["skin_band"] = found.get("band") or ""
+    entry["faces"] = found.get("faces", -1)
+    if "explicit_band" in found:
+        entry["explicit"] = found.get("explicit")
+        entry["explicit_band"] = found.get("explicit_band") or ""
+        entry["explicit_labels"] = list(found.get("explicit_labels") or [])
+    else:
+        for key in ("explicit", "explicit_band", "explicit_labels"):
+            entry.pop(key, None)
+
+
 @app.route("/api/status")
 def api_status():
     job_id = request.args.get("job_id", "")
@@ -2759,6 +2865,7 @@ def api_status():
     if job is None:
         return error_response(KeyError("Unknown job_id"), status=404)
     answer = {"ok": True, **job}
+    answer.update(_pace_of(job_id, job))
     held = job.get("files") or []
     answer["files_known"] = len(held)
     if _paged(len(held)):
@@ -3971,37 +4078,191 @@ def open_as_app(url: str, profile_dir: str = "") -> dict:
     return {"ok": True, "browser": browser, "profile": profile}
 
 
-def serve_in_window(flask_app, host: str, port: int, title: str) -> bool:
+# Work done inside a request that can run for hours -- a screening scan --
+# and so must be stoppable when the window closes: {key: (Event, label)}.
+LONG_REQUESTS: dict = {}
+LONG_REQUESTS_LOCK = threading.Lock()
+
+
+def running_jobs() -> list:
+    """The runs still going, as (job id, what it is reading), and any long
+    piece of work running inside a request (a screening scan)."""
+    with JOBS_LOCK:
+        going = [(jid, os.path.basename(str(job.get("path") or "")) or jid)
+                 for jid, job in JOBS.items() if job.get("status") == "running"]
+    with LONG_REQUESTS_LOCK:
+        going += [(key, label) for key, (_event, label) in LONG_REQUESTS.items()]
+    return going
+
+
+def stop_running_jobs(wait: float = 20.0) -> list:
+    """Ask every running run to stop, and wait a little for them to.
+
+    A run asked to stop writes its progress note on the way out, so the
+    case can be resumed; a process that simply ended would leave the note
+    as much as five seconds behind. Returns the runs still going when the
+    wait ran out.
+    """
+    with JOBS_LOCK:
+        for job in JOBS.values():
+            if job.get("status") == "running" and job.get("_cancel") is not None \
+                    and not job.get("_uncancelable"):
+                job["_cancel"].set()
+    with LONG_REQUESTS_LOCK:
+        for event, _label in LONG_REQUESTS.values():
+            event.set()
+    deadline = time.time() + wait
+    while time.time() < deadline and running_jobs():
+        time.sleep(0.25)
+    return running_jobs()
+
+
+def _closing_guard(window, webview_module=None):
+    """Asked before the window closes: closing it ends the program, and a
+    run going would end with it. Returns False to keep the window open.
+
+    The handler runs on the window's own thread, which is blocked until it
+    returns -- so it neither asks nor waits there. With a run going it
+    keeps the window open and hands the question to a thread of its own,
+    which, on "yes", stops the runs cleanly and then closes the window. A
+    second click on the close box while that is going does nothing.
+    """
+    state = {"may_close": False, "busy": False}
+
+    def finish():
+        try:
+            going = running_jobs()
+            names = ", ".join(name for _jid, name in going[:3])
+            question = (f"Work is still going ({names}). Closing stops it; a "
+                        f"run keeps what it found and can be resumed.\n\n"
+                        f"Stop it and close?")
+            if not _ask_yes_no("Forensic Media Extractor", question, window):
+                return
+            print("Stopping what is running before closing…", flush=True)
+            left = stop_running_jobs()
+            if left:
+                print(f"  still stopping: {', '.join(n for _j, n in left)}; "
+                      f"closing anyway. Resume the case to carry on.", flush=True)
+            state["may_close"] = True
+            window.destroy()
+        finally:
+            state["busy"] = False
+
+    def closing():
+        if state["may_close"] or not running_jobs():
+            return True
+        if not state["busy"]:
+            state["busy"] = True
+            threading.Thread(target=finish, name="close-window", daemon=True).start()
+        return False
+    return closing
+
+
+def _ask_yes_no(title: str, question: str, window=None) -> bool:
+    """A yes-or-no question, asked from a thread other than the window's.
+
+    On Windows, the system's own message box, which any thread may show;
+    elsewhere, pywebview's dialog. With neither, yes -- the run is still
+    stopped cleanly.
+    """
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            MB_YESNO, MB_ICONWARNING, MB_TOPMOST, IDYES = 0x4, 0x30, 0x40000, 6
+            return ctypes.windll.user32.MessageBoxW(
+                None, question, title, MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES
+        except Exception:  # noqa: BLE001
+            return True
+    ask = getattr(window, "create_confirmation_dialog", None)
+    try:
+        return bool(ask(title, question)) if ask else True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def serve_in_window(flask_app, host: str, port: int, title: str,
+                    webview_module=None, url: str = "") -> bool:
     """Run the interface in a window of its own rather than a browser tab.
 
-    Worth having for a tool that is used all day: no address bar, no risk of
-    the tab being closed with a run going, and it appears in the task bar as
-    a program rather than as one of thirty browser tabs. The server still
-    runs the same way; only the thing displaying it changes.
+    The default since v2026.12.348, as DFX and EaveLuxOS open: no address
+    bar, no risk of the tab being closed with a run going, and it appears in
+    the task bar as a program. The console stays, with the log in it. The
+    server runs the same way; only the thing showing it changes.
+
+    Closing the window ends the program; with a run going it asks first,
+    and stops the run cleanly so the case can be resumed.
 
     Returns False when pywebview is not installed, so the caller falls back
-    to a browser.
+    to a browser. When pywebview is there but the window will not open (no
+    WebView2 runtime on an old Windows 10), the page opens in the browser
+    and the server keeps running, as it would have without a window.
     """
-    try:
-        import webview
-    except ImportError:
-        return False
-
-    threading.Thread(
-        target=lambda: serve(flask_app, host, port, quiet=True),
-        daemon=True).start()
-    # Give the server a moment to bind before the window asks for a page.
-    import time as _time
-    for _ in range(80):
+    webview = webview_module
+    if webview is None:
         try:
-            import urllib.request
-            urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=1)
+            import webview  # noqa: PLC0415
+        except Exception:  # noqa: BLE001 - absent, or no GUI toolkit for it
+            return False
+
+    server = threading.Thread(
+        target=lambda: serve(flask_app, host, port, quiet=True), daemon=True)
+    server.start()
+    # Give the server a moment to bind before the window asks for a page.
+    # Asked on the address a browser here would use: a server bound to
+    # every address (0.0.0.0, ::) is not reached by that name. Any answer
+    # means it is up -- with an access key, /api/health answers 403.
+    import urllib.error
+    import urllib.request
+    probe = "127.0.0.1" if host.strip() in request_guard.WILDCARD else host
+    if ":" in probe and not probe.startswith("["):
+        probe = f"[{probe}]"
+    for _ in range(80):
+        if not server.is_alive():
+            break
+        try:
+            urllib.request.urlopen(f"http://{probe}:{port}/api/health", timeout=1)
+            break
+        except urllib.error.HTTPError:
             break
         except Exception:  # noqa: BLE001
-            _time.sleep(0.25)
-    webview.create_window(title, f"http://{host}:{port}/",
-                          width=1500, height=950, resizable=True)
-    webview.start()
+            time.sleep(0.25)
+    if not server.is_alive():
+        # Most often the port is taken -- an older copy still running. A
+        # window now would show that copy's page and guard this one's runs.
+        print(f"The server could not start on port {port} (is another copy "
+              f"of the program already running?). Close it, or start this "
+              f"one with --port.", flush=True)
+        return True
+    address = url or f"http://{probe}:{port}/"
+    settings_ = getattr(webview, "settings", None)
+    if isinstance(settings_, dict):
+        # Reports and exports are saved as downloads; links to anything
+        # outside the program open in the examiner's own browser.
+        settings_["ALLOW_DOWNLOADS"] = True
+        settings_["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    try:
+        window = webview.create_window(title, address, width=1500, height=950,
+                                       resizable=True, min_size=(1024, 640),
+                                       text_select=True)
+        events = getattr(window, "events", None)
+        if events is not None and hasattr(events, "closing"):
+            events.closing += _closing_guard(window, webview)
+        print("Opening in its own window. Closing it -- or this console -- "
+              "ends the program.", flush=True)
+        webview.start(private_mode=False)
+    except Exception as exc:  # noqa: BLE001 - no WebView2, no toolkit
+        print(f"The window would not open ({str(exc)[:160]}). Opening the "
+              f"browser instead; this console keeps the program running.",
+              flush=True)
+        webbrowser.open(address)
+        try:
+            while server.is_alive():
+                server.join(1.0)
+        except KeyboardInterrupt:
+            pass
+        return True
+    # The window is closed: anything still running is stopped by the guard.
+    stop_running_jobs(wait=5.0)
     return True
 
 
@@ -4053,8 +4314,11 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1",
                     help="bind address (leave as localhost unless you know why)")
     ap.add_argument("--window", action="store_true",
-                    help="open in a window of its own instead of a browser "
-                         "tab (needs pywebview)")
+                    help="open in a window of its own (the default when "
+                         "pywebview is installed, as it is in the Windows "
+                         "build)")
+    ap.add_argument("--browser", action="store_true",
+                    help="open in a browser tab instead of a window of its own")
     ap.add_argument("--app", dest="app_window", action="store_true",
                     help="open the interface in a window of its own: Chrome "
                          "or Edge with a separate profile, no extensions and "
@@ -4108,8 +4372,17 @@ def main() -> None:
     if CORE_WARNING:
         print(f"\n  ** {CORE_WARNING}\n     Run: python3 media_gui.py --doctor\n")
     print("Press Ctrl-C to quit.")
-    if not args.no_browser:
-        if getattr(args, "app_window", False):
+    mode = launch_mode(args, _webview_importable())
+    if mode == "window":
+        if serve_in_window(app, args.host, args.port,
+                           f"Forensic Media Extractor {media_core.RELEASE}",
+                           url=url):
+            return
+        print("A window needs pywebview: pip install pywebview. "
+              "Opening a browser instead.\n")
+        mode = "browser"
+    if mode in ("browser", "app"):
+        if mode == "app":
             def open_window():
                 result = open_as_app(url)
                 if result["ok"]:
@@ -4122,14 +4395,34 @@ def main() -> None:
             threading.Timer(1.0, open_window).start()
         else:
             threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    if args.window and serve_in_window(
-            app, args.host, args.port,
-            f"Forensic Media Extractor {media_core.RELEASE}"):
-        return
-    if args.window:
-        print("A window needs pywebview: pip install pywebview. "
-              "Opening a browser instead.\n")
     serve(app, args.host, args.port)
+
+
+def _webview_importable() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("webview") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def launch_mode(args, webview_available: bool) -> str:
+    """How the interface is shown: "window", "browser", "app" or "none".
+
+    A window of its own is the default when pywebview is there (v2026.12.348);
+    --browser or --app asks for a browser, --no-browser for nothing (a
+    server for another machine, or a test). --window asks for the window
+    even where it is not the default.
+    """
+    if args.no_browser:
+        return "none"
+    if getattr(args, "app_window", False):
+        return "app"
+    if getattr(args, "browser", False):
+        return "browser"
+    if args.window or webview_available:
+        return "window"
+    return "browser"
 
 
 if __name__ == "__main__":

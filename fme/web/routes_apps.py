@@ -279,10 +279,33 @@ def api_screening_scan():
     if not screening.available():
         return jsonify({"ok": False, "error": screening.UNAVAILABLE})
 
+    # The NudeNet add-on, when it is installed and the examiner asked for it
+    # (fme/engines/explicit.py). Asked for and not installed is said, not
+    # quietly skipped: a run that was meant to have it must not look as if
+    # it had found nothing.
+    model, digest = "", ""
+    if data.get("explicit"):
+        from fme.engines import explicit
+        state = explicit.status(_core.STATE_DIR)
+        if not state["installed"]:
+            return jsonify({"ok": False, "error": "The NudeNet add-on is not "
+                            f"installed ({state['why']}). Settings → Add-ons."})
+        model, digest = state["path"], state["sha256"]
+    # Registered while it runs, so closing the window stops it rather than
+    # leaving the process scoring for hours with no window (v2026.12.348).
+    stop = threading.Event()
+    key = f"screening-{job_id}-{id(stop)}"
+    with _core.LONG_REQUESTS_LOCK:
+        _core.LONG_REQUESTS[key] = (stop, "screening")
     try:
-        result = screening.run(job["out_dir"], faces=bool(data.get("faces", True)))
+        result = screening.run(job["out_dir"], faces=bool(data.get("faces", True)),
+                               explicit_model=model, explicit_sha256=digest,
+                               cancel=stop)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         return error_response(exc)
+    finally:
+        with _core.LONG_REQUESTS_LOCK:
+            _core.LONG_REQUESTS.pop(key, None)
 
     case = _case_for(job_id)
     scores = case.derived("screening") if case is not None else {}
@@ -290,11 +313,39 @@ def api_screening_scan():
         for entry in JOBS[job_id]["files"]:
             found = scores.get(entry.get("sha256"))
             if found:
-                entry["skin"] = found.get("skin")
-                entry["skin_band"] = found.get("band") or ""
-                entry["faces"] = found.get("faces", -1)
+                apply_screening(entry, found)
         _entries_changed(job_id)
     return jsonify({"ok": True, **result})
+
+
+@app.route("/api/addons/nudenet", methods=["GET", "POST"])
+def api_addon_nudenet():
+    """The NudeNet add-on: what is installed; POST {"action": "install",
+    "path"} from a .whl or .onnx the examiner has, {"action": "download"}
+    from PyPI, checked against PyPI's SHA-256, or {"action": "remove"}."""
+    from fme.engines import explicit
+    if request.method == "POST":
+        data = request.get_json(force=True) or {}
+        action = data.get("action", "")
+        try:
+            if action == "install":
+                source = (data.get("path") or "").strip().strip('"')
+                if not source:
+                    return jsonify({"ok": False, "error": "Give the path of the "
+                                    "nudenet .whl or its 320n.onnx."})
+                explicit.install_file(_core.STATE_DIR, source)
+            elif action == "download":
+                explicit.download(_core.STATE_DIR)
+            elif action == "remove":
+                explicit.remove(_core.STATE_DIR)
+            else:
+                return jsonify({"ok": False, "error": f"Unknown action {action!r}"})
+        except explicit.AddonError as exc:
+            return jsonify({"ok": False, "error": str(exc)})
+        except OSError as exc:
+            return jsonify({"ok": False, "error": f"Not installed: {exc}"})
+    return jsonify({"ok": True, **explicit.status(_core.STATE_DIR),
+                    "lead": models.LEAD})
 
 
 @app.route("/api/frames/match", methods=["POST"])

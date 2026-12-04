@@ -986,6 +986,12 @@ def _parallel_carve_body(reader, out, args, stats, progress_cb, cancel_cb,
     state["next_allowed"] = _carved_reach(
         out, min((t[0] for t in tasks), default=0)) if resume_from > 0 else 0
     already = _already_carved(out) if getattr(args, "resuming", None) else set()
+    # A first report as the carve starts, as the single-process carve makes:
+    # the next comes only when a stripe finishes, and with N workers the
+    # first N finish together, so a rate measured from the walk's last
+    # report or from that burst was far off (v2026.12.348).
+    if progress_cb:
+        progress_cb(0, total, stats["carved_files"], "carve")
 
     def push(records):
         for rec in records:

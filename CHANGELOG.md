@@ -4,6 +4,120 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.348 — its own window; screening for every skin tone; the NudeNet add-on; how fast, how long
+
+**A window of its own.** The program opens in a window of its own, as DFX
+and EaveLuxOS do, with the console kept beside it for the log. It was a
+console that opened a browser tab; a `--window` mode existed but was not
+the default, was not in the Windows build (pywebview was never bundled),
+and opened a browser tab as well. Now:
+
+- the window is the default wherever pywebview is installed, and the
+  Windows build bundles it (with pythonnet and the WebView2 loader);
+  `--browser` and `--app` still open a browser, `--no-browser` nothing;
+- closing the window with a run going asks first (Windows' own message box,
+  not pywebview's, which runs on the closing thread and can hang there),
+  and stops the run cleanly so its progress note is current and the case
+  can be resumed; "No" keeps the window and the run;
+- a window that will not open (no WebView2 runtime) says so in the console
+  and opens the browser, and the program keeps running;
+- downloads are allowed in the window and outside links open in the
+  examiner's browser.
+
+**Screening, for every skin tone.** The skin-tone rule (a YCbCr band and
+"red above 95") took in five of the ten tones of the Monk Skin Tone scale:
+the darkest two and the lightest three scored as no skin, so a backlog
+ordered by it put those pictures last. The rule is now on hue, saturation
+and brightness and takes in all ten, and a darker exposure of nine
+(`tests/test_screening_rule.py`). It is NumPy rather than a Python loop
+over every pixel, and the images are scored on several threads. Every
+score records the rule that made it (`hsv-monk-2`). The module's own
+description of the old rule was wrong ("HSV and YCbCr"; it was YCbCr and
+RGB) and is corrected. **Faces are counted with YuNet**, the detector that
+already ships for face search, instead of OpenCV's old cascade.
+
+**The NudeNet add-on.** A trained detector of exposed body regions
+(notAI-tech's NudeNet 3, YOLOv8n at 320 x 320), installed by the examiner
+-- never shipped, because its weights were trained with AGPL-3.0 software
+and whether that reaches them is unsettled. Settings → Add-on: NudeNet:
+**Download** fetches the nudenet wheel from PyPI and checks it against
+PyPI's published SHA-256; **Install from file** takes the wheel or its
+`320n.onnx` for a machine with no internet. A file that is not NudeNet's
+shape (one 3-channel input; 4 box values and 18 classes per candidate) is
+refused. The installed model is recorded by SHA-256, re-checked before use,
+and kept with every score it makes, in the case and in `screening.csv`.
+Screening then adds a filter, **Exposed regions (NudeNet)**, and the
+file's details list what was found. A lead, never a finding: nothing is
+categorized by it (`fme/engines/explicit.py`, `tests/test_nudenet_addon.py`).
+
+**A case that will not open says why.** An examiner's older cases sat on
+"Restoring earlier work on the case" with nothing in the console. The
+restore now names each step on the open screen ("— Opening the case
+database… (45 s)"), times any step over 5 s in the console, and when a step
+is still going after 60 s prints what every thread of the program is doing,
+so a hang names its own cause (`_restore_steps`, `tests/test_open_stuck.py`).
+The case database is also opened before the texture check rather than
+inside it. While the cause is found, `ForensicMediaExtractor report -o
+<case> -d <dest>` writes the report from the command line.
+
+**Settings scrolls.** On a 1280 x 800 screen the Settings box ran past its
+own bottom edge, Save with it; its body now scrolls inside it. (A first
+fix for every dialog put the folder picker's header over its Up button;
+`tests/test_new_folder.py` caught it.)
+
+### How fast, how long, and a spinning disk carved gently
+
+An examiner's 500 GB E01 on a 22 TB hard drive had been walking for a day.
+The page said "57,630 walked" and nothing more: no total, no speed, no
+finish time. And the carve still to come would have read the hard drive
+with sixteen workers, which on a spinning disk spend the run seeking.
+
+- **Speed and time left.** The status line now gives the phase's
+  percentage, a read speed and an estimate: `walking file systems — 40%,
+  23,456 of 57,000 files, 5,000 recovered · 85 MB/s · about 2 h 10 min
+  left`. The case badge at the top carries the phase, the percentage and
+  the estimate, so a run watched from the gallery shows them too. The rate
+  is measured over the last three minutes; no estimate until a phase has
+  run 20 s; worked out when the page asks, so a phase that goes quiet
+  slows on screen, and after a minute of silence the estimate is withdrawn
+  (`fme/engines/pace.py`, `media_gui._pace_of`).
+- **The walk has a total.** The Sleuth Kit's walk first lists what it will
+  read -- directory entries only, nothing opened -- and measures its
+  progress in bytes against that ("listing the files to walk", then a
+  percentage). A large file the walk only glances at counts as its header
+  (`fs_walk._walk_weight`), so skipping a 50 GB virtual disk does not look
+  like reading it; a file with no extension (an iTunes backup's) counts
+  whole. The listing gives up after five minutes (`FME_COUNT_SECONDS`), and
+  anything it cannot list leaves the walk exactly as before: a total is
+  never worth a volume. The vendored reader's walk and the FAT fallback
+  still show a count.
+- **A spinning source is carved with four workers.** Windows is asked
+  whether the disk pays a seek penalty (no administrator rights needed),
+  Linux whether it is rotational; Auto then uses 4 workers instead of one
+  per core, and a note under the status line says why. A worker count the
+  examiner chose is kept, with a word if it is more than a hard drive can
+  feed. The case being written to the same hard drive as the evidence is
+  pointed out. Disks whose answer is not about the disk (virtio, loop,
+  device-mapper, md, USB bridges) are "unknown", and unknown changes
+  nothing. `FME_ASSUME_DISK=spinning|solid` overrides a wrong answer
+  (`fme/engines/disk_kind.py`). Nothing here changes what a run finds.
+- **"Unreadable" meant every error.** The page labeled the run's whole
+  error count "unreadable". Unreadable files are now counted apart from
+  other errors, and database errors are named. **The other errors were not
+  in the log at all**: an entry The Sleuth Kit could not list and a
+  database that could not be fully read were debug lines. Both are now
+  warnings naming the file (`fs_entry_errors`, `db_errors`).
+- The parallel carve reports once as it starts, as the single-process
+  carve did, so its first rate is not measured from the walk's last report.
+
+Reviewed: a review of the first version found a listing failure that
+could stop the walk of every volume (now caught), an estimate that froze
+while a phase was quiet (now worked out on request), a walk speed inflated
+by skipped files (now weighted), wording that stated a disk's answer as
+fact, and a same-disk check that missed a volume spanning two disks. All
+fixed, with tests (`tests/test_pace_and_disk.py`,
+`tests/test_browser_pace_348.py`).
+
 ## v2026.11.347 — v2026.11.346's GitHub run, made green
 
 GitHub's runs of v2026.11.346 failed three checks; none was a fault in what

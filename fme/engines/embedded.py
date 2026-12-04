@@ -621,5 +621,9 @@ def _extract_database(out: OutputManager, stats: dict, signatures, *, read,
                 stats["db_files"] += 1
                 stats["db_bytes"] += rec.size
     except (ValueError, struct.error, OSError, MemoryError) as exc:
-        LOG.debug("database %s: %s", db_path, exc)
+        # A warning, with the database named: counted as an error, it was a
+        # debug line, so the errors in a run full of damaged or encrypted
+        # databases (an iTunes backup) could not be traced (v2026.12.348).
+        LOG.warning("database %s could not be fully read: %s", db_path, exc)
         stats["errors"] += 1
+        stats["db_errors"] = stats.get("db_errors", 0) + 1

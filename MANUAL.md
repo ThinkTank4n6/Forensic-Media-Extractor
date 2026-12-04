@@ -35,9 +35,12 @@ whichever tab you are on.
 The drop-down menu is gone — everything it held is on one of these tabs,
 because two ways into one thing is two things to keep working.
 
-1. Double-click **launch.py**, or run `python -m fme` from the project
-   folder. A browser window opens. With `pywebview` installed, `--window`
-   opens it in a window of its own instead.
+1. Double-click **ForensicMediaExtractor.exe** (or **launch.py**, or run
+   `python -m fme`). The program opens in **a window of its own**, with
+   the console beside it holding the log. Closing either one ends the
+   program; with a run going, closing the window asks first and stops the
+   run cleanly, so the case can be resumed. `--browser` opens a browser
+   tab instead.
 2. The program opens on **Cases**. Click **New extraction**.
 3. Put the evidence in the **Image** box — type a path, click **Browse…**, or
    pick from **Attached drives and folders…**.
@@ -59,15 +62,22 @@ because two ways into one thing is two things to keep working.
 
 ### Running it in a window of its own
 
-```bash
-python launch.py gui --app
-```
+**This is the default since v2026.12.348.** The Windows build opens in a
+window of its own through pywebview, which shows the page with Microsoft
+Edge WebView2 -- part of Windows 10 and 11 -- with no address bar, no tabs
+and no extensions. The console stays open beside it: the log, the
+**FINISHED** banner and any warning are written there. If the window will
+not open (an old Windows 10 without the WebView2 runtime), the program
+says so in the console and opens your browser instead.
 
-**The flag is what does it.** `python launch.py gui` on its own opens your
-ordinary browser, address bar, tabs, extensions and all. `--app` is what
-asks for a window of its own.
+| How it opens | Ask for it with |
+|---|---|
+| A window of its own (default when pywebview is installed) | nothing, or `--window` |
+| Your ordinary browser | `--browser` |
+| Chrome or Edge as an app, a profile of its own | `--app` |
+| Nothing (a server for another machine, or a test) | `--no-browser` |
 
-Chrome or Edge opens with no address bar, no tabs, **a profile of its own
+`--app`: Chrome or Edge opens with no address bar, no tabs, **a profile of its own
 and no extensions**. It is the same engine the ordinary browser uses — there
 is no other kind of browser to switch to, and the tools that look like
 native applications are the same engine with the window furniture removed.
@@ -84,8 +94,40 @@ Nothing is ever lost to a crash either way: the run is on disk and every
 decision is written as it is made. A window dying costs the time it takes to
 reopen, which is seconds.
 
-`--window` instead uses pywebview if it is installed, which gives a window
-with no browser furniture at all. It is the same engine again.
+The window of its own is the same engine again, with no browser furniture
+at all.
+
+### Screening, and the NudeNet add-on
+
+**Screening** (Case data) orders a backlog; it decides nothing.
+
+- **Skin-tone proportion.** The share of each picture in a skin-tone color
+  band, on hue, saturation and brightness. Since v2026.12.348 the band
+  takes in all ten tones of the Monk Skin Tone scale; the rule before it
+  missed the darkest two and the lightest three. Sand, wood, beige and tan
+  are in the band too: it is a color rule.
+- **Faces.** Counted with YuNet, the face detector that ships with the
+  program; OpenCV's old cascade only if YuNet cannot be used.
+- **Exposed regions (NudeNet), an add-on.** A trained detector (YOLOv8n,
+  320 x 320) that finds exposed body regions with a confidence. It is not
+  shipped -- its license is unsettled -- so you install it: **Settings →
+  Add-on: NudeNet → Download** fetches the nudenet wheel from PyPI and
+  checks it against PyPI's SHA-256; on a machine with no internet, download
+  `nudenet-3.4.2-py3-none-any.whl` from pypi.org elsewhere and **Install
+  from file** (the wheel, or the `320n.onnx` inside it). A file that is not
+  NudeNet's shape is refused. What is installed is recorded by SHA-256,
+  and every picture it scores keeps that SHA-256, in the case and in
+  `screening.csv`. Then tick **Also run the NudeNet add-on** before
+  scoring, and filter on **Exposed regions (NudeNet)**: *Exposed region
+  detected* (60% or more), *Possible exposed region* (35%–60%), *None
+  above 35%* (not "clear": a weaker candidate may have been there),
+  *Could not be read*. Covered regions and faces are listed in
+  the file's details but do not raise the band.
+
+**A lead, never a finding.** The detector misses things -- small, partial,
+unusual angles, poor light, drawings -- and labels things wrongly. It was
+trained on adult images, and how it does on the material you are looking
+for is not known. Nothing is categorized by it; you grade.
 
 ## License and warranty
 
@@ -409,7 +451,7 @@ here as well.
 | --- | --- |
 | **Similar images** | Groups pictures that look alike across the whole case — the same photograph re-saved, resized or lightly edited. It finds copies of a picture, **not other pictures of the same subject**. |
 | **Stills to videos** | Matches still pictures against the frames of this case's videos, so a screenshot or a saved frame is tied back to the clip it came from. |
-| **Screening** | Measures skin tone and detects faces across the case so what most likely needs looking at sorts to the front. It measures; it never categorizes, and a high score is not a finding. |
+| **Screening** | Measures skin tone and detects faces across the case so what most likely needs looking at sorts to the front; with the **NudeNet add-on** installed (Settings), also a trained detector's finding of exposed body regions. It measures; it never categorizes, and a high score is not a finding. |
 | **Content Credentials** | Reads what a file states about itself — what made it, whether it says it was AI-generated — and checks the signature where you have set a trust list. A signature proves the claim is intact, never who made the picture. |
 
 ### View
@@ -644,7 +686,7 @@ path or file system timestamps.
 | --- | --- |
 | **Engines** | File system, carving, or both. Both is the default |
 | **Case number / Examiner / Evidence item** | Recorded in the case and in every export; a case number also writes ProjectVIC and LAVA automatically |
-| **Parallel workers** | Carving across cores. Auto leaves one core free |
+| **Parallel workers** | Carving across cores. Auto leaves one core free, and uses 4 when the evidence is on a spinning hard drive (more would spend the run moving the drive's heads); a count you choose is kept, with a note if it is more than a hard drive can feed |
 | **Carve alignment** | **Every byte** (default) or 512-byte sectors. Sector alignment is about three times faster and misses every picture inside a document, every base64 image in a cache, and anything not starting on a boundary |
 | **Images only / Videos only** | Narrows what is kept |
 | **Extract media from SQLite databases** | Walks b-trees, reassembles overflow chains, recovers from free space |
@@ -2125,7 +2167,7 @@ what is missing rather than failing:
 | `opencv-python-headless` | frames from video a browser cannot play |
 | `zstandard` | Snapchat content bundles |
 | `pillow-heif` | **HEIC photographs, which iPhones write.** Without it they have no thumbnail, no preview and no perceptual hash |
-| `pywebview` | a window of its own rather than a browser tab (`--window`) |
+| `pywebview` | a window of its own rather than a browser tab (the default when it is installed) |
 | `py7zr` | media inside 7z archives |
 | `waitress` | a threaded server, and no development-server warning |
 | `libvmdk-python`, `libvhdi-python`, `libqcow-python` | VMDK, VHD/VHDX, QCOW2 |

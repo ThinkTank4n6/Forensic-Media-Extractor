@@ -153,6 +153,7 @@ FACETS = [
     ("file_type", _file_type),
     ("ext", lambda f: _s(f.get("ext")).lower()),
     ("skin_band", lambda f: f.get("skin_band") if truthy(f.get("skin_band")) else None),
+    ("explicit_band", lambda f: f.get("explicit_band") if truthy(f.get("explicit_band")) else None),
     ("faces", _faces),
     ("size_band", _size_band),
     ("deleted", lambda f: "Deleted" if truthy(f.get("deleted")) else "Not deleted"),

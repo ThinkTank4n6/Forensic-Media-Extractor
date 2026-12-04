@@ -251,6 +251,7 @@
       <p class="hint" id="status-counts" style="margin:4px 0 0; display:none;"></p>
       <div class="status" id="status" aria-live="polite">Idle.</div>
     </div>
+    <div class="speed-notes" id="speed-notes" role="note" style="display:none;"></div>
     <p class="hint">File systems read here: <span id="caps">checking…</span></p>
     <div id="finished" class="finished" style="display:none;"></div>
     <div class="err" id="err"></div>
@@ -654,12 +655,19 @@ ticked: a note written for this case alone may name people or places.">
       at first</span></div>
     <p class="hint" style="margin-top:0;">
       Measures how much of each picture sits in a broad skin-tone color band,
-      and counts faces where OpenCV is installed. This is arithmetic over
-      pixels, <strong>not a nudity classifier</strong>: sand, wood and a
-      close-up of a face score high, a clothed subject and a dark photograph
-      score low, and nothing is categorized by it. It adds two filters so a
-      backlog can be worked in a useful order.
+      and counts faces with the bundled face detector. The skin tone is
+      arithmetic over pixels, <strong>not a nudity classifier</strong>: sand,
+      wood and a close-up of a face score high, a clothed subject and a dark
+      photograph score low, and nothing is categorized by it. With the
+      NudeNet add-on installed (Settings), a trained detector also looks for
+      exposed body regions — a better signal, and still a lead: it misses
+      things and mislabels things. Each adds a filter so a backlog can be
+      worked in a useful order.
     </p>
+    <div class="row" id="screen-nudenet-row" style="display:none;">
+      <label class="inline"><input type="checkbox" id="screen-nudenet" checked>
+        Also run the NudeNet add-on</label>
+    </div>
     <div class="row">
       <button class="secondary" id="screen-scan">Score the images in this run</button>
     </div>
@@ -858,6 +866,16 @@ desk where a case should never open in view of the room.">
         <button class="secondary" id="set-basemap-import" style="align-self:flex-end;">Import</button>
       </div>
       <p class="hint" id="set-basemap-state" style="margin:4px 0 0;"></p>
+      <div class="row" style="margin-top:6px;">
+        <div style="flex:1;"><label>Add-on: NudeNet, a detector of exposed body regions
+          <span class="hint">downloaded by you, not shipped: its license is
+          unsettled. Optional; Screening uses it when it is here</span></label>
+          <input type="text" id="set-nudenet" placeholder="nudenet .whl or 320n.onnx (no internet)"></div>
+        <button class="secondary" id="set-nudenet-install" style="align-self:flex-end;">Install from file</button>
+        <button class="secondary" id="set-nudenet-download" style="align-self:flex-end;">Download</button>
+        <button class="secondary" id="set-nudenet-remove" style="align-self:flex-end; display:none;">Remove</button>
+      </div>
+      <p class="hint" id="set-nudenet-state" style="margin:4px 0 0;"></p>
       <p class="hint" id="set-token" style="margin-top:10px;"></p>
       <p class="hint">Kept in <span class="p" id="set-where"></span></p>
       <div class="err" id="set-err"></div>

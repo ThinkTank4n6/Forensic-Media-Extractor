@@ -616,6 +616,13 @@ def live_counts(stats: dict) -> dict:
         "deleted": (stats.get("mft_deleted_seen", 0)
                     + stats.get("fat_deleted_files", 0)),
         "errors": stats.get("errors", 0),
+        # Files whose data could not be read, apart from the other errors
+        # (a damaged database, an entry TSK could not list): the page called
+        # every error "unreadable" (v2026.12.348).
+        "unreadable": stats.get("fs_unreadable_files", 0),
+        "db_errors": stats.get("db_errors", 0),
+        "walk_total": stats.get("walk_total_files", 0),
+        "walk_seen": stats.get("walk_seen_files", 0),
     }
 
 
@@ -709,9 +716,15 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
 
     _set_floors(opts["min_image_size"], opts["min_video_size"])
 
-    if opts["workers"] in (0, "auto", None):
-        opts["workers"] = default_workers()
-    opts["workers"] = max(1, int(opts["workers"]))
+    # Auto is decided by the disk as well as the cores: sixteen workers on a
+    # spinning drive spend the run seeking (v2026.12.348). A number the
+    # examiner chose is kept, with a word if it will be slow.
+    from fme.engines import disk_kind
+    speed = disk_kind.plan(
+        image_path, out_dir,
+        "auto" if opts["workers"] in (0, "auto", None, "") else opts["workers"],
+        default_workers(), carving=opts.get("mode") in ("both", "carve"))
+    opts["workers"] = max(1, int(speed["workers"]))
 
     from fme.engines import unlock
     unlock.require(credentials)        # a key it cannot use: said before reading
@@ -745,6 +758,10 @@ def run_extraction(image_path: str, out_dir: str, *, progress_cb=None,
         "package_files": 0, "package_bytes": 0, "package_scanned": 0,
         "errors": 0, "volumes": [],
     }
+    if speed["notes"]:
+        stats["speed_notes"] = list(speed["notes"])
+        for note in speed["notes"]:
+            LOG.warning("%s", note)
 
     # Every progress report carries the running counts, without each of
     # the twenty-odd places that reports progress having to remember to

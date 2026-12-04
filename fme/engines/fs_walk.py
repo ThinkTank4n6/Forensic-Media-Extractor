@@ -50,10 +50,10 @@ from fme.engines.engine_common import (  # noqa: F401
     fat32_core, pytsk3,
 )
 from fme.engines.image_readers import (  # noqa: F401
-    ImageReader,
+    ImageReader, human,
 )
 from fme.engines.signatures import (  # noqa: F401
-    MAX_SIG_SPAN, SIGNATURES,
+    AUDIO_EXTS, IMAGE_EXTS, MAX_SIG_SPAN, SIGNATURES, VIDEO_EXTS,
 )
 from fme.engines.length_parsers import (  # noqa: F401
     magic_matched, sniff_category, ts,
@@ -225,7 +225,12 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                     max_inside_size: int = 256 * MIB,
                     db_freespace: bool = True,
                     max_db_size: int = 4 * GIB, reader=None,
-                    source_path: str = "") -> None:
+                    source_path: str = "", count: Optional[dict] = None,
+                    walked: Optional[dict] = None) -> None:
+    # `count`: list the files the walk would read, and their sizes, and read
+    # none of them -- the total a walk's progress is measured against
+    # (_count_walk). `walked`: that total, and how far this walk has come
+    # through it, shared by every volume of the run.
     # `source_path`, the evidence's file: asked, when a file cannot be read,
     # whether the evidence itself has gone (SourceUnavailable).
     # `reader`, the image TSK reads through: asked whether a file's bytes
@@ -235,10 +240,13 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
 
     def recurse(directory, path: str, depth: int) -> None:
         if depth > WALK_DEPTH_LIMIT:
-            _too_deep(stats, path)
+            if count is None:          # said by the walk, not twice
+                _too_deep(stats, path)
             return
         for entry in directory:
             _check_cancel(cancel_cb)
+            if count is not None and time.monotonic() > count["deadline"]:
+                raise _CountTooLong()
             try:
                 if not hasattr(entry, "info") or entry.info.name is None:
                     continue
@@ -271,9 +279,10 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                     # its own name; the deleted one's content is gone.
                     stats["deleted_name_reused"] = stats.get(
                         "deleted_name_reused", 0) + 1
-                    LOG.info("%s: a deleted name whose MFT record %s is in "
-                             "use again; its content is not this file's",
-                             full, getattr(meta, "addr", "?"))
+                    if count is None:
+                        LOG.info("%s: a deleted name whose MFT record %s is "
+                                 "in use again; its content is not this "
+                                 "file's", full, getattr(meta, "addr", "?"))
                     continue
 
                 if is_dir:
@@ -295,8 +304,10 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                         stats["fs_dirs_unreadable"] = stats.get(
                             "fs_dirs_unreadable", 0) + 1
                         stats["errors"] += 1
-                        LOG.warning("folder %s could not be opened, so its "
-                                    "files were not listed: %s", full, exc)
+                        if count is None:
+                            LOG.warning("folder %s could not be opened, so "
+                                        "its files were not listed: %s",
+                                        full, exc)
                         continue
                     recurse(sub, full, depth + 1)
                     continue
@@ -330,6 +341,32 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                     # volume itself, deleted entries especially.
                     stats["skipped_large"] += 1
                     continue
+
+                if count is not None or walked is not None:
+                    weight = _walk_weight(name, meta.size, scan_inside,
+                                          max_inside_size)
+                if count is not None:
+                    count["files"] += 1
+                    count["bytes"] += weight
+                    now = time.monotonic()
+                    if progress_cb and now - count["at"] >= 0.5:
+                        count["at"] = now
+                        progress_cb(count["files"], 0, count["recovered"],
+                                    "counting")
+                    continue
+                if walked is not None:
+                    # A file is counted as walked when the next one starts,
+                    # so a large one -- a database searched for an hour --
+                    # is not called done the moment it is reached.
+                    walked["done"] += walked["pending"]
+                    walked["pending"] = weight
+                    stats["walk_seen_files"] = stats.get("walk_seen_files", 0) + 1
+                    now = time.monotonic()
+                    if progress_cb and now - walked["at"] >= 0.5:
+                        walked["at"] = now
+                        progress_cb(min(walked["done"], walked["total"]),
+                                    walked["total"], stats["fs_files"],
+                                    "filesystem")
 
                 head = b""
                 zmark = _zero_mark(reader)
@@ -460,14 +497,21 @@ def walk_filesystem(fs, out: OutputManager, *, fs_label: str, part_label: str,
                                           source_label=full, fs_label=fs_label,
                                           part_label=part_label,
                                           inode=str(meta.addr), deleted=deleted)
-                    if progress_cb and stats["fs_files"] % 10 == 0:
+                    if walked is None and progress_cb and stats["fs_files"] % 10 == 0:
                         progress_cb(stats["fs_files"], 0, stats["fs_files"],
                                     "filesystem")
             except Canceled:
                 raise
             except (OSError, IOError, RuntimeError, AttributeError, UnicodeDecodeError) as exc:
-                LOG.debug("entry error in %s: %s", path, exc)
+                # Counted as an error, so it is in the log where the count
+                # can be explained: it was a debug line, and a run showing
+                # hundreds of errors had nothing in its log to say what they
+                # were (v2026.12.348).
                 stats["errors"] += 1
+                if count is None:
+                    stats["fs_entry_errors"] = stats.get("fs_entry_errors", 0) + 1
+                    LOG.warning("an entry in %s could not be read: %s",
+                                path or "/", exc)
 
     try:
         root = fs.open_dir(path="/")
@@ -735,6 +779,7 @@ def run_fs_engine(reader: ImageReader, out: OutputManager, args, stats: dict,
         volumes = [(0, "p0")]
 
     refused = []
+    mounted = []
     for offset, label in volumes:
         opened = _open_fs_at(img, offset)
         if opened:
@@ -743,29 +788,42 @@ def run_fs_engine(reader: ImageReader, out: OutputManager, args, stats: dict,
                 LOG.info("Mounted %s at offset %d [%s]", lbl, offset, sublabel or label)
                 stats["volumes"].append({"offset": offset, "fs": lbl,
                                          "label": sublabel or label})
-                walk_filesystem(
-                    fs, out,
-                    fs_label=lbl,
-                    part_label=(sublabel or label).replace("/", "_"),
-                    include_deleted=not args.no_deleted,
-                    include_system=args.include_system,
-                    max_file_size=args.max_file_size,
-                    stats=stats,
-                    image_size=getattr(reader, "size", 0),
-                    signatures=signatures,
-                    progress_cb=progress_cb,
-                    cancel_cb=cancel_cb,
-                    databases=getattr(args, "databases", True),
-                    scan_inside=getattr(args, "scan_inside", False),
-                    max_inside_size=getattr(args, "max_inside_size", 256 * MIB),
-                    db_freespace=getattr(args, "db_freespace", True),
-                    max_db_size=getattr(args, "max_db_size", 4 * GIB),
-                    reader=reader,
-                    source_path=getattr(args, "image", "") or "",
-                )
+                mounted.append((fs, lbl, (sublabel or label).replace("/", "_")))
         else:
             LOG.info("No recognized file system at offset %d (%s)", offset, label)
             refused.append((offset, label))
+
+    def walk(fs, lbl, part, **extra):
+        walk_filesystem(
+            fs, extra.pop("out", out),
+            fs_label=lbl,
+            part_label=part,
+            include_deleted=not args.no_deleted,
+            include_system=args.include_system,
+            max_file_size=args.max_file_size,
+            image_size=getattr(reader, "size", 0),
+            signatures=signatures,
+            progress_cb=progress_cb,
+            cancel_cb=cancel_cb,
+            databases=getattr(args, "databases", True),
+            scan_inside=getattr(args, "scan_inside", False),
+            max_inside_size=getattr(args, "max_inside_size", 256 * MIB),
+            db_freespace=getattr(args, "db_freespace", True),
+            max_db_size=getattr(args, "max_db_size", 4 * GIB),
+            reader=reader,
+            source_path=getattr(args, "image", "") or "",
+            **extra)
+
+    # The walk had a count and no total, so a run a day into a large drive
+    # could not say whether it was nearly done (v2026.12.348). What it will
+    # read is listed first -- directories only, no file is opened -- and
+    # its progress is measured in bytes against that.
+    walked = _count_walk(mounted, walk, stats) if progress_cb and mounted else None
+    for fs, lbl, part in mounted:
+        walk(fs, lbl, part, stats=stats, walked=walked)
+    if walked is not None and progress_cb:
+        progress_cb(walked["total"], walked["total"], stats["fs_files"],
+                    "filesystem")
 
     # A volume The Sleuth Kit will not open is not a volume with nothing on
     # it. TSK goes by the FAT specification, which decides the FAT type by
@@ -789,6 +847,87 @@ def run_fs_engine(reader: ImageReader, out: OutputManager, args, stats: dict,
                         "program's own FAT reader read %d file(s) from them. "
                         "The run's volume list says which reader read which.",
                         len(refused), stats["fs_files"] - before)
+
+
+class _CountTooLong(Exception):
+    """Listing the files took longer than it is worth (_count_walk)."""
+
+
+def _count_seconds() -> float:
+    try:
+        value = float(os.environ.get("FME_COUNT_SECONDS") or 300)
+    except ValueError:          # a setting is never a reason not to start
+        return 300.0
+    # "nan" would never time out and a negative number would never list.
+    return value if 0 < value < float("inf") else 300.0
+
+
+COUNT_SECONDS = _count_seconds()
+
+# Large files the walk reads in full whatever they hold: media by name, the
+# databases it searches, and files with no extension at all (an iTunes
+# backup names every file by its hash).
+_READ_IN_FULL_EXTS = (IMAGE_EXTS | AUDIO_EXTS | VIDEO_EXTS
+                      | {"db", "db3", "sqlite", "sqlite3", "sqlitedb", "storedata"})
+
+
+def _walk_weight(name: str, size: int, scan_inside: bool,
+                 max_inside_size: int) -> int:
+    """How much of a file the walk will read, near enough, for its progress.
+
+    A file's size, unless it is too large to be looked inside and its name
+    says it is not media or a database: then the walk reads its header and
+    moves on, and counting it whole made skipping a 50 GB virtual disk look
+    like reading 50 GB in a moment -- a speed of thousands of MB/s and an
+    estimate that jumped by hours. The listing and the walk weigh a file the
+    same way, so the walk ends exactly at its total.
+    """
+    if scan_inside and size <= max_inside_size:
+        return size
+    ext = name.rsplit(".", 1)[1].lower() if "." in name[1:] else ""
+    if not ext or ext in _READ_IN_FULL_EXTS:
+        return size
+    return min(size, MAX_SIG_SPAN)
+
+
+def _count_walk(mounted: list, walk, stats: dict) -> Optional[dict]:
+    """The files the walk will read, listed but not opened: the total its
+    progress is measured against, or None when there is none to give.
+
+    Directory entries only, so it is a small part of the walk's reading --
+    but on a slow disk with millions of files even that can be long, so it
+    gives up after COUNT_SECONDS and the walk runs as it always did, with a
+    count and no total. The walk's own counters are not touched: the
+    listing runs against a scratch copy.
+    """
+    count = {"files": 0, "bytes": 0, "at": 0.0,
+             "recovered": stats.get("fs_files", 0),
+             "deadline": time.monotonic() + COUNT_SECONDS}
+    began = time.monotonic()
+    import collections
+    try:
+        for fs, lbl, part in mounted:
+            walk(fs, lbl, part, out=None, stats=collections.defaultdict(int),
+                 count=count)
+    except _CountTooLong:
+        LOG.info("Listing the files to walk took over %d s, so the walk "
+                 "shows how many it has read but no total", COUNT_SECONDS)
+        return None
+    except (Canceled, SourceUnavailable):
+        raise
+    except Exception as exc:  # noqa: BLE001 - a total is never worth a volume
+        # A folder TSK cannot list raises from the directory loop itself,
+        # outside the per-entry handling. The walk meets the same folder and
+        # deals with it as it always has; the listing must not stop the
+        # walk of every volume before it ever starts.
+        LOG.info("The files to walk could not be listed (%s), so the walk "
+                 "shows how many it has read but no total", exc)
+        return None
+    LOG.info("%d file(s), %s, to walk (listed in %.0f s)", count["files"],
+             human(count["bytes"]), time.monotonic() - began)
+    stats["walk_total_files"] = count["files"]
+    stats["walk_total_bytes"] = count["bytes"]
+    return {"done": 0, "pending": 0, "total": count["bytes"], "at": 0.0}
 
 
 class _ReaderSource:

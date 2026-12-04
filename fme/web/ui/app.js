@@ -150,10 +150,14 @@ let caps = null;
       $("workers-hint").textContent = "This media_core.py carves single-process only.";
     } else {
       $("workers-hint").textContent =
-        `${caps.cpu_count} core(s) detected — Auto uses ${caps.default_workers}. ` +
-        `Carving is CPU-bound on the byte scan, so more workers finish a large ` +
-        `image sooner, up to whatever the disk can feed.`;
+        `${caps.cpu_count} core(s) detected — Auto uses ${caps.default_workers}` +
+        (caps.default_workers > 4
+          ? ", or 4 when the evidence is on a spinning hard drive" : "") +
+        `. More workers finish a large image sooner, up to whatever the disk ` +
+        `can feed; a spinning hard drive feeds about four.`;
     }
+    // Whether the NudeNet add-on is here, so Screening offers it.
+    showNudenet();
     if (!caps.supports.inspect) $("btn-load").disabled = true;
     if (!caps.supports.custom_signatures) {
       document.querySelector('.tab[data-tab="sigs"]').style.display = "none";
@@ -558,6 +562,7 @@ $("btn-start").addEventListener("click", async () => {
   $("btn-cancel").style.display = "inline-block";
   $("summary").style.display = "none";
   $("finished").style.display = "none";
+  showSpeedNotes(null);
   $("manifest-link").style.display = "none";
   files = [];
   leavePaged();
@@ -627,6 +632,48 @@ $("btn-cancel").addEventListener("click", async () => {
   }
 });
 
+// " · 85 MB/s · about 2 h 10 min left", or as much of it as is known.
+function paceText(d) {
+  const bits = [];
+  if (typeof d.rate === "number" && d.rate > 0) bits.push(`${speedText(d.rate)}`);
+  if (typeof d.eta === "number" && d.eta >= 0) bits.push(`about ${durationText(d.eta)} left`);
+  return bits.length ? " · " + bits.join(" · ") : "";
+}
+
+function speedText(bytesPerSecond) {
+  const mb = bytesPerSecond / 1e6;
+  return mb >= 10 ? `${Math.round(mb)} MB/s` : `${mb.toFixed(1)} MB/s`;
+}
+
+// Rounded the way a person would say it: an estimate to the second reads as
+// a promise it is not.
+function durationText(seconds) {
+  if (seconds < 90) return "a minute";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  if (hours >= 48) return `${Math.round(hours / 24)} days`;
+  if (hours >= 10) return `${Math.round(minutes / 60)} h`;
+  const tens = Math.round(rest / 10) * 10;
+  return tens ? (tens === 60 ? `${hours + 1} h` : `${hours} h ${tens} min`) : `${hours} h`;
+}
+
+let speedNotesShown = "";
+function showSpeedNotes(notes) {
+  const box = $("speed-notes");
+  if (!box) return;
+  const list = Array.isArray(notes) ? notes : [];
+  const key = list.join("\n");
+  if (key === speedNotesShown) return;
+  speedNotesShown = key;
+  box.replaceChildren(...list.map(n => {
+    const p = document.createElement("p");
+    p.textContent = n;
+    return p;
+  }));
+  box.style.display = list.length ? "block" : "none";
+}
+
 let liveStoreFor = null, storeSetSeen = 0;
 async function poll() {
   try {
@@ -646,7 +693,13 @@ async function poll() {
       c.from_databases ? `${count(c.from_databases)} from databases` : "",
       c.embedded ? `${count(c.embedded)} embedded` : "",
       c.deleted ? `${count(c.deleted)} deleted` : "",
-      c.errors ? `${count(c.errors)} unreadable` : "",
+      // Unreadable files apart from the other errors: every error was
+      // called "unreadable" (v2026.12.348). The log names each one.
+      c.unreadable ? `${count(c.unreadable)} unreadable` : "",
+      (c.errors && c.errors > (c.unreadable || 0))
+        ? `${count(c.errors - (c.unreadable || 0))} other errors` +
+          (c.db_errors ? ` (${count(c.db_errors)} in databases)` : "") + " — see the log"
+        : "",
       // Checked against the hash store as the files arrive (v2026.11.336).
       (d.live_store && d.live_store.checked)
         ? `${count(d.live_store.matched)} of ${count(d.live_store.checked)} known to ` +
@@ -666,18 +719,47 @@ async function poll() {
       if (setByStore) loadCase();
     }
 
+    // How fast and how long, where the run can say (v2026.12.348).
+    const pace = paceText(d);
     if (d.phase === "carve" && d.total) {
       $("bar").style.width = pct + "%";
       $("status").textContent =
-        `carving — ${pct}% scanned, ${count(d.recovered)} recovered`;
+        `carving — ${pct}% scanned, ${count(d.recovered)} recovered${pace}`;
     } else if (d.phase === "hash" && d.total) {
       $("bar").style.width = pct + "%";
-      $("status").textContent = `hashing the source — ${pct}%`;
+      $("status").textContent = `hashing the source — ${pct}%${pace}`;
+    } else if (d.phase === "counting") {
+      $("bar").style.width = "0%";
+      $("status").textContent =
+        `listing the files to walk — ${count(d.done)} so far`;
+    } else if (d.phase === "filesystem" && d.total) {
+      $("bar").style.width = pct + "%";
+      const seen = (c.walk_total)
+        ? `, ${count(Math.min(c.walk_seen || 0, c.walk_total))} of ${count(c.walk_total)} files` : "";
+      $("status").textContent =
+        `walking file systems — ${pct}%${seen}, ${count(d.recovered)} recovered${pace}`;
     } else if (d.phase === "filesystem") {
       $("status").textContent =
         `walking file systems — ${count(d.recovered)} recovered`;
     } else {
       $("status").textContent = `${d.status} — ${d.phase}`;
+    }
+    // Kept after the run ends: they say why it took as long as it did.
+    showSpeedNotes(d.notes);
+    // The badge is on screen whatever view is open, so a run being watched
+    // from the gallery shows its progress there too (v2026.12.348).
+    if ($("job-badge").style.display !== "none") {
+      // Named by phase: "about 5 min left" in the walk can come before a
+      // carve of two days, and the badge has no room to say so otherwise.
+      const step = {filesystem: "walk", carve: "carve", hash: "hash",
+                    counting: "listing"}[d.phase] || "";
+      const left = (d.status === "running" && typeof d.eta === "number")
+        ? ` · about ${durationText(d.eta)} left` : "";
+      const along = (d.status === "running" && d.phase === "counting")
+        ? " · listing files"
+        : (d.status === "running" && d.total) ? ` · ${step ? step + " " : ""}${pct}%` : "";
+      $("job-badge").textContent = caseBadge() + along + left;
+      $("job-badge").title = d.status === "running" ? $("status").textContent : "";
     }
     if ($("status-counts")) {
       $("status-counts").textContent = sofar;
@@ -2700,6 +2782,16 @@ async function showDetails(relPath) {
               `what the thumbnail was, not whether the file is still there` +
               `</span>`)
         : "") +
+      (d.record.explicit_band
+        ? row("Exposed regions (NudeNet)",
+              `${esc(d.record.explicit_band)}` +
+              (typeof d.record.explicit === "number"
+                ? ` (highest ${(d.record.explicit * 100).toFixed(0)}%)` : "") +
+              ((d.record.explicit_labels || []).length
+                ? `<br>${d.record.explicit_labels.map(l => esc(l.toLowerCase().replace(/_/g, " "))).join(", ")}` : "") +
+              `<br><span class="none">a trained detector's lead, not a finding: it ` +
+              `misses things and mislabels things, and categorizes nothing</span>`)
+        : "") +
       (d.record.skin_band
         ? row("Skin-tone proportion",
               `${esc(d.record.skin_band)}` +
@@ -3880,7 +3972,11 @@ function describeOpen(state) {
     return `${state.stage} — ${state.done.toLocaleString()} of ` +
            `${state.total.toLocaleString()}`;
   }
-  return `${state.stage}…`;
+  // Which part of a stage, when the server says (v2026.12.348): "Restoring
+  // earlier work on the case" alone could not say what it was waiting on.
+  const along = state.started ? Date.now() / 1000 - state.started : 0;
+  return `${state.stage}${state.detail ? " — " + state.detail : ""}…` +
+         (along > 20 ? ` (${Math.round(along)} s)` : "");
 }
 
 async function followOpen(jobId, outDir, ticket) {
@@ -4600,6 +4696,64 @@ async function showBasemaps(after) {
   } catch (e) { $("set-basemap-state").textContent = e.message; }
 }
 
+// The NudeNet add-on (fme/engines/explicit.py): installed by the examiner,
+// never shipped. The state line says what is installed, by SHA-256.
+async function showNudenet(given) {
+  const line = $("set-nudenet-state");
+  if (!line) return;
+  try {
+    const d = given || await api("/api/addons/nudenet");
+    line.innerHTML = d.installed
+      ? `Installed: SHA-256 <span class="p">${esc(d.sha256)}</span>, from ` +
+        `${esc(d.source || "an earlier install")}` +
+        (d.installed_at ? ` on ${esc(d.installed_at)}` : "") + "."
+      : `Not installed${d.why && d.why !== "not installed" ? ` <span class="warn">(${esc(d.why)})</span>` : ""}. ` +
+        `Download ${esc(d.pypi || "nudenet")} from PyPI here, or install the ` +
+        `.whl or its 320n.onnx from a file.`;
+    $("set-nudenet-remove").style.display = d.installed ? "" : "none";
+    if ($("screen-nudenet-row")) {
+      // Ticked when it becomes available, so installing it is enough to use
+      // it; unticked while it is not there. A choice made since is kept.
+      const was = $("screen-nudenet-row").style.display !== "none";
+      $("screen-nudenet-row").style.display = d.installed ? "" : "none";
+      if (d.installed && !was) $("screen-nudenet").checked = true;
+      if (!d.installed) $("screen-nudenet").checked = false;
+    }
+  } catch (e) { line.innerHTML = `<span class="warn">${esc(e.message)}</span>`; }
+}
+
+async function nudenetAction(body, busy) {
+  const line = $("set-nudenet-state");
+  line.textContent = busy;
+  for (const id of ["set-nudenet-download", "set-nudenet-install", "set-nudenet-remove"])
+    $(id).disabled = true;
+  try {
+    showNudenet(await api("/api/addons/nudenet", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}));
+  } catch (e) {
+    line.innerHTML = `<span class="warn">${esc(e.message)}</span>`;
+  } finally {
+    for (const id of ["set-nudenet-download", "set-nudenet-install", "set-nudenet-remove"])
+      $(id).disabled = false;
+  }
+}
+
+$("set-nudenet-download").addEventListener("click", () =>
+  nudenetAction({action: "download"}, "Downloading from PyPI and checking it…"));
+$("set-nudenet-install").addEventListener("click", () => {
+  const path = $("set-nudenet").value.trim();
+  if (!path) {
+    openBrowser(p => { $("set-nudenet").value = p; }, "",
+                "Choose the nudenet .whl or 320n.onnx");
+    return;
+  }
+  nudenetAction({action: "install", path}, "Checking and installing the model…");
+});
+$("set-nudenet-remove").addEventListener("click", () => {
+  if (!confirm("Remove the NudeNet add-on from this machine?")) return;
+  nudenetAction({action: "remove"}, "Removing…");
+});
+
 async function importBasemap() {
   const path = $("set-basemap").value.trim();
   if (!path) return;
@@ -4665,6 +4819,7 @@ async function openSettings() {
         : `<span class="warn">${esc(m.why)}</span>`;
     } catch (e) { /* the state line is a convenience, not the setting */ }
     showBasemaps();
+    showNudenet();
     $("set-where").textContent = d.where || "";
     $("set-token").textContent = d.token_saved
       ? "A hash store token is remembered on this machine."
@@ -5486,6 +5641,10 @@ const FACETS = [
   // of the picture in a skin-tone band, not a judgement about the picture.
   {key: "skin_band", label: "Skin-tone proportion", order: "fixed",
    value: f => f.skin_band || null},
+  // The NudeNet add-on's finding, when it ran: a trained detector, still a
+  // lead (fme/engines/explicit.py).
+  {key: "explicit_band", label: "Exposed regions (NudeNet)", order: "fixed",
+   value: f => f.explicit_band || null},
   {key: "faces", label: "Faces found", order: "fixed", value: f => {
     if (f.faces === undefined || f.faces === null || f.faces < 0) return null;
     return f.faces === 0 ? "none found" : (f.faces === 1 ? "one" : "more than one");
@@ -5524,6 +5683,8 @@ const FACETS = [
 const FIXED_ORDER = {
   skin_band: ["Very little skin tone", "Low", "Low–medium", "Medium",
               "Medium–high", "High", "Could not be read"],
+  explicit_band: ["Exposed region detected", "Possible exposed region",
+                  "None above 35%", "Could not be read"],
   faces: ["none found", "one", "more than one"],
   file_type: ["Still image", "Animated image", "Video", "Audio", "Other"],
   size_band: SIZE_BANDS.map(b => b[2]),
@@ -6872,17 +7033,25 @@ $("screen-scan").addEventListener("click", async () => {
   $("screen-scan").disabled = true;
   $("screen-scan").textContent = "Scoring…";
   try {
+    const withNudenet = !!($("screen-nudenet") && $("screen-nudenet").checked);
     const d = await api("/api/screening/scan", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({job: jobId})});
+      body: JSON.stringify({job: jobId, explicit: withNudenet})});
     const bands = Object.entries(d.bands || {})
-      .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ");
+      .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
+      (d.explicit_model
+        ? "<br>NudeNet: " + Object.entries(d.explicit_bands || {})
+            .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
+          ` <span class="hint">(model SHA-256 ${esc(d.explicit_model.slice(0, 12))}…` +
+          (d.explicit_failed ? `; ${d.explicit_failed.toLocaleString()} picture(s) it could not read` : "") +
+          `)</span>` : "");
     $("sim-result").innerHTML =
       `Scored <strong>${d.scored.toLocaleString()}</strong> of ` +
       `${d.images.toLocaleString()} image(s)` +
       (d.unreadable ? `; ${d.unreadable.toLocaleString()} could not be read` : "") +
       `.<br>${bands}<br>` +
-      `<span class="hint">Filter on it under <em>Skin-tone proportion</em>. ` +
+      `<span class="hint">Filter on it under <em>Skin-tone proportion</em>` +
+      (d.explicit_model ? ` and <em>Exposed regions (NudeNet)</em>` : "") + `. ` +
       `It says how much of a picture is in a skin-tone color band, nothing ` +
       `more: a low score is not "cleared".</span>`;
     $("sim-result").style.display = "block";

@@ -103,12 +103,26 @@ hiddenimports += collect_submodules("fme")
 # everything that uses them already copes with their absence.
 for module in ("PIL", "cv2", "numpy", "flask", "waitress", "cheroot",
                "cryptography", "py7zr", "zstandard", "pytsk3", "pyewf",
-               "pillow_heif", "reportlab", "texture2ddecoder", "liblzfse"):
+               "pillow_heif", "reportlab", "texture2ddecoder", "liblzfse",
+               # The window of its own (v2026.12.348): pywebview, its
+               # WebView2 DLLs (data files), and pythonnet, which it drives
+               # WinForms through. Without them the build opens a browser.
+               "webview", "clr_loader", "pythonnet"):
     try:
         datas += collect_data_files(module)
         hiddenimports.append(module)
     except Exception as exc:  # noqa: BLE001 - absent is fine
         print(f"[fme.spec] not bundling {module}: {exc}")
+
+# pywebview picks its platform module by name at run time.
+try:
+    # Only the Windows ones: the Qt, GTK, Cocoa and Android modules would
+    # pull in PyQt or the like if the build machine happened to have it.
+    hiddenimports += collect_submodules(
+        "webview", filter=lambda name: not any(
+            part in name for part in (".qt", ".gtk", ".cocoa", ".android")))
+except Exception as exc:  # noqa: BLE001
+    print(f"[fme.spec] not bundling pywebview's platforms: {exc}")
 
 # ONNX Runtime runs the image models on the graphics cards (accel.py). Its
 # providers -- DirectML.dll, the CUDA provider -- are libraries it loads by

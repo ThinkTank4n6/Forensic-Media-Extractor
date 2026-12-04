@@ -127,6 +127,9 @@ authoritative text. In summary:
 | texture2ddecoder | MIT |
 | pyliblzfse | MIT (LZFSE itself BSD-3-Clause) |
 | ONNX Runtime (onnxruntime, onnxruntime-directml) | MIT, Copyright (c) Microsoft Corporation; the Windows build's DirectML.dll is Microsoft's redistributable, under the license in the package's own files |
+| pywebview (the program's own window) | BSD-3-Clause |
+| pythonnet, clr_loader (how pywebview reaches Windows) | MIT |
+| Microsoft Edge WebView2 SDK (WebView2Loader.dll and the .NET wrappers, inside pywebview) | Microsoft's redistributable, under the license in the package's own files; the WebView2 runtime itself is part of Windows 10 and 11 and is not bundled |
 
 ## Code included in this program's source
 
@@ -150,6 +153,13 @@ In `fme/models/`, each with its license file:
 | DINOv2 (content search) | Apache-2.0 |
 | SFace (face recognition) | Apache-2.0 |
 | YuNet (face detection), Copyright (c) 2020 Shiqi Yu | MIT |
+
+**Not shipped: the NudeNet add-on.** An examiner may install NudeNet's
+detector (notAI-tech/NudeNet; the `nudenet` package says MIT) from PyPI or
+from a file (Settings → Add-ons). It is not bundled because its version 3
+models were trained with Ultralytics YOLOv8, which is AGPL-3.0, and whether
+that license reaches the trained weights is not settled. Whoever installs it
+takes it under its own terms.
 
 ## Map assets
 
