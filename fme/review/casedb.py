@@ -1202,22 +1202,29 @@ class CaseDB:
         sha256s = sorted({d for d in sha256s if d})
         if not sha256s or not kinds:
             return 0
-        clauses, args = [], []
-        for kind in kinds:
-            if kind.endswith("*"):
-                clauses.append("kind LIKE ?")
-                args.append(kind[:-1].replace("%", r"\%").replace("_", r"\_") + "%")
-            else:
-                clauses.append("kind = ?")
-                args.append(kind)
-        kinds_sql = " OR ".join(c + (" ESCAPE '\\'" if "LIKE" in c else "") for c in clauses)
         dropped = 0
         with self._guard():
-            for start in range(0, len(sha256s), 500):
-                chunk = sha256s[start:start + 500]
-                dropped += self._con.execute(
-                    f"DELETE FROM derived WHERE ({kinds_sql}) AND sha256 IN "
-                    f"({','.join('?' * len(chunk))})", args + chunk).rowcount
+            # The kinds a prefix names, worked out first from the key: a
+            # "kind LIKE" in the DELETE cannot use it, and every chunk of 500
+            # read the whole table -- 94 s for 1,607 textures on a hard drive
+            # (v2026.12.350). Then each is deleted by (kind, sha256), the key.
+            # One index entry per kind, not the whole index: each step asks
+            # for the next kind after the last.
+            present = [row[0] for row in self._con.execute(
+                "WITH RECURSIVE k(kind) AS ("
+                " SELECT MIN(kind) FROM derived"
+                " UNION ALL SELECT (SELECT MIN(kind) FROM derived WHERE kind > k.kind)"
+                " FROM k WHERE k.kind IS NOT NULL)"
+                " SELECT kind FROM k WHERE kind IS NOT NULL")]
+            wanted = sorted({k for k in present for pattern in kinds
+                             if (k.startswith(pattern[:-1]) if pattern.endswith("*")
+                                 else k == pattern)})
+            for kind in wanted:
+                for start in range(0, len(sha256s), 500):
+                    chunk = sha256s[start:start + 500]
+                    dropped += self._con.execute(
+                        f"DELETE FROM derived WHERE kind = ? AND sha256 IN "
+                        f"({','.join('?' * len(chunk))})", [kind] + chunk).rowcount
             if dropped:
                 self._log("derived-dropped", "", f"{dropped} result(s) of {len(sha256s)} file(s)")
             self._con.commit()
@@ -1250,8 +1257,21 @@ class CaseDB:
 
     # The two below expect self._lock to be held.
     def _read_derived(self, kind: str) -> dict:
+        """One kind's results, read in row order rather than hash order.
+
+        Read through the (kind, sha256) key, the rows came in hash order --
+        scattered across a case.db that also holds every picture's content
+        description and faces -- and each was a seek: reading back one case's
+        hash-set matches took 195 s on an examiner's hard drive (v2026.12.350).
+        The row ids come from the key alone (a covering index, small and in
+        one place) and the rows are then fetched in row-id order, which on
+        disk is mostly forward. One statement, so it is one snapshot: a
+        screening scan writes through another connection while the examiner
+        works, and two reads could see half of its write.
+        """
         rows = self._con.execute(
-            "SELECT sha256, value FROM derived WHERE kind=?", (kind,))
+            "SELECT sha256, value FROM derived WHERE rowid IN "
+            "(SELECT rowid FROM derived WHERE kind=?) ORDER BY rowid", (kind,))
         out = {}
         for sha256, value in rows:
             try:

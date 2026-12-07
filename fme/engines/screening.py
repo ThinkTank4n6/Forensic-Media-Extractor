@@ -306,7 +306,7 @@ FIELDS = ["out_path", "sha256", "skin_proportion", "band", "rule", "faces",
 
 def run(run_dir: str, faces: bool = True, progress=None,
         explicit_model: str = "", explicit_sha256: str = "",
-        workers: int = 0, cancel=None) -> dict:
+        workers: int = 0, cancel=None, tally=None) -> dict:
     """Score every image in a run, and keep the result with the case.
 
     `explicit_model`, the NudeNet add-on's model file when the examiner has
@@ -315,7 +315,9 @@ def run(run_dir: str, faces: bool = True, progress=None,
     read: a model installed again during the scan cannot be stamped with
     the old one's hash. `explicit_sha256`, when given, must match.
     `cancel`, a threading.Event: set, the scan stops at the next picture
-    and nothing is saved (the window's close asks it to).
+    and nothing is saved (the window's close asks it to). `tally`, a dict
+    kept up to date as pictures are scored -- how many in each NudeNet band
+    so far -- for a scan that is watched while it runs.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -357,6 +359,9 @@ def run(run_dir: str, faces: bool = True, progress=None,
                 break           # canceled: the rest are not scored
             if model is not None:
                 result["explicit_model"] = explicit_sha256
+            if tally is not None and "explicit_band" in result:
+                band = result["explicit_band"]
+                tally[band] = tally.get(band, 0) + 1
             results[record.get("sha256", "")] = result
             rows.append({"out_path": record.get("out_path", ""),
                          "sha256": record.get("sha256", ""),
@@ -385,6 +390,7 @@ def run(run_dir: str, faces: bool = True, progress=None,
         writer.writeheader()
         writer.writerows(rows)
 
+    saved_error = ""
     case_path = os.path.join(run_dir, "case.db")
     if os.path.isfile(case_path) and results:
         try:
@@ -392,8 +398,10 @@ def run(run_dir: str, faces: bool = True, progress=None,
             case = casedb.CaseDB(case_path)
             case.save_derived("screening", results)
             case.close()
-        except Exception:  # noqa: BLE001 - the CSV is written either way
-            pass
+        except Exception as exc:  # noqa: BLE001 - the CSV is written either way
+            # Said, not swallowed: the page would otherwise show the case's
+            # older scores as this scan's (v2026.12.350 review).
+            saved_error = f"the scores were written to screening.csv but not to the case: {exc}"
 
     unreadable = sum(1 for r in results.values() if r["skin"] is None)
     bands, explicit_bands = {}, {}
@@ -409,7 +417,8 @@ def run(run_dir: str, faces: bool = True, progress=None,
             "explicit_bands": explicit_bands,
             "explicit_model": explicit_sha256 if explicit_model else "",
             "explicit_failed": sum(1 for r in results.values()
-                                   if r.get("explicit_band") == "Could not be read")}
+                                   if r.get("explicit_band") == "Could not be read"),
+            "save_error": saved_error}
 
 
 def main(argv=None) -> int:

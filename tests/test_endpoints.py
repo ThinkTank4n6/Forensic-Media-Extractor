@@ -179,8 +179,20 @@ try:
 
     check("similarity", "POST", "/api/similarity/scan", {"job": job, "distance": 8},
           test=lambda b: "hashed" in b)
+    # Started in the background since v2026.12.350: the scan answers at once
+    # and its result is asked for until it is there.
     check("screening", "POST", "/api/screening/scan", {"job": job, "faces": False},
-          test=lambda b: "bands" in b)
+          test=lambda b: "running" in b)
+    import time as _time
+    for _ in range(300):
+        scan = call("GET", f"/api/screening/status?job={job}")[1]
+        if not scan.get("running"):
+            break
+        _time.sleep(0.1)
+    results.append(("screening result" if not scan.get("running")
+                    else "screening result (still running after 30 s: timed out)",
+                    bool((scan.get("result") or {}).get("bands") is not None),
+                    200, str(scan)[:80]))
     # Rendering applies to formats a browser cannot draw. The fixtures are
     # not decodable images, so a refusal here is correct behavior -- what
     # matters is that it refuses with a reason rather than breaking.

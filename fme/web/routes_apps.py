@@ -291,31 +291,55 @@ def api_screening_scan():
             return jsonify({"ok": False, "error": "The NudeNet add-on is not "
                             f"installed ({state['why']}). Settings → Add-ons."})
         model, digest = state["path"], state["sha256"]
-    # Registered while it runs, so closing the window stops it rather than
-    # leaving the process scoring for hours with no window (v2026.12.348).
-    stop = threading.Event()
-    key = f"screening-{job_id}-{id(stop)}"
-    with _core.LONG_REQUESTS_LOCK:
-        _core.LONG_REQUESTS[key] = (stop, "screening")
-    try:
-        result = screening.run(job["out_dir"], faces=bool(data.get("faces", True)),
-                               explicit_model=model, explicit_sha256=digest,
-                               cancel=stop)
-    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
-        return error_response(exc)
-    finally:
-        with _core.LONG_REQUESTS_LOCK:
-            _core.LONG_REQUESTS.pop(key, None)
+    # On a thread of its own, polled at /api/screening/status (v2026.12.350):
+    # in the request, a large case showed "Scoring…" for an hour with nothing
+    # to say how far it had got. A second ask while one runs gets its state.
+    state = _core.start_screening(job_id, job["out_dir"],
+                                  faces=bool(data.get("faces", True)),
+                                  model=model, digest=digest)
+    if state.get("refused"):
+        return jsonify({"ok": False, **state}), 409
+    return jsonify({"ok": True, **state})
 
-    case = _case_for(job_id)
-    scores = case.derived("screening") if case is not None else {}
-    with JOBS_LOCK:
-        for entry in JOBS[job_id]["files"]:
-            found = scores.get(entry.get("sha256"))
-            if found:
-                apply_screening(entry, found)
-        _entries_changed(job_id)
-    return jsonify({"ok": True, **result})
+
+@app.route("/api/screening/stop", methods=["POST"])
+def api_screening_stop():
+    """Stop a case's screening scan at the next picture; nothing is saved."""
+    data = request.get_json(force=True) or {}
+    return jsonify({"ok": True, **_core.stop_screening(data.get("job", ""))})
+
+
+@app.route("/api/screening/status")
+def api_screening_status():
+    """How far a case's screening scan has got, and its result when done."""
+    job_id = request.args.get("job", "")
+    return jsonify({"ok": True, **_core.screening_state(job_id)})
+
+
+@app.route("/api/addons/nudenet/test", methods=["POST"])
+def api_addon_nudenet_test():
+    """Run the installed NudeNet model on one picture and say what it found,
+    so an examiner can see it working on a picture whose content they know
+    before trusting a scan of a case (v2026.12.350). POST {path}."""
+    from fme.engines import explicit
+    data = request.get_json(force=True) or {}
+    path = (data.get("path") or "").strip().strip('"')
+    if not path or not os.path.isfile(path):
+        return jsonify({"ok": False, "error": f"There is no picture at {path or '(no path)'}."})
+    state = explicit.status(_core.STATE_DIR)
+    if not state["installed"]:
+        return jsonify({"ok": False, "error": f"The NudeNet add-on is not installed ({state['why']})."})
+    try:
+        model = explicit.load(state["path"])
+        found = explicit.detect(path, model)
+    except Exception as exc:  # noqa: BLE001 - said to the examiner
+        return jsonify({"ok": False, "error": f"The model did not run: {exc}"})
+    summary = explicit.summarize(found)
+    seen = ", ".join(f"{hit['label']} {hit['score']:.0%}" for hit in found or [])
+    print(f"[nudenet] test on {os.path.basename(path)}: {summary['explicit_band']}"
+          + (f" -- {seen}" if seen else ""), flush=True)
+    return jsonify({"ok": True, "found": found or [], "unreadable": found is None,
+                    "model": model.sha256, **summary})
 
 
 @app.route("/api/addons/nudenet", methods=["GET", "POST"])

@@ -355,7 +355,8 @@ class _QuietRequests(logging.Filter):
     """
 
     NOISY = ("/api/status", "/api/active", "/api/file", "/api/capabilities",
-             "/api/browse", "/api/sources", "/api/title")
+             "/api/browse", "/api/sources", "/api/title",
+             "/api/screening/status")
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
@@ -2935,6 +2936,16 @@ def status_title() -> str:
             parts.append("\u26a0 " + advice)
     if len(running) > 1:
         parts.append(f"{len(running)} runs")
+    with SCREENING_LOCK:
+        scans = [dict(s) for s in SCREENING.values() if s.get("running")]
+    for scan in scans[:1]:
+        bit = "screening"
+        if scan.get("total"):
+            bit += f" {_half_up(100 * scan['done'] / scan['total'])}%"
+        eta = scan["_pace"].snapshot().get("eta") if scan.get("_pace") else None
+        if eta is not None:
+            bit += f", about {_rough_duration(eta)} left"
+        parts.append(bit)
     with OPENING_LOCK:
         opening = [dict(v) for v in OPENING.values() if not v.get("ready")]
     for state in opening[:1]:
@@ -3007,6 +3018,182 @@ def api_diagnostics():
                                "jobs": jobs, "opening": opening},
                               count=_lines_asked(request.args.get("lines")))
     return jsonify({"ok": True, "text": text})
+
+
+# Screening scans, one per case at a time, run on a thread of their own
+# (v2026.12.350): {job_id: state}. It ran inside the request, so a scan of
+# a few hundred thousand pictures showed "Scoring…" for an hour with no
+# progress, nothing in the console, and its result only at the very end.
+SCREENING: dict = {}            # by case folder: a reopened case is a new job
+SCREENING_LOCK = threading.Lock()
+
+
+def _screening_key(out_dir: str) -> str:
+    return os.path.normcase(os.path.abspath(out_dir or ""))
+SCREENING_LOG_EVERY = 60.0      # seconds between progress lines in the console
+
+
+class _Tally(dict):
+    """The NudeNet tally a scan keeps as it goes, safe to copy while the
+    scan adds to it."""
+
+    def __init__(self):
+        super().__init__()
+        self._lock = threading.Lock()
+
+    def __setitem__(self, key, value):
+        with self._lock:
+            super().__setitem__(key, value)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return dict(self)
+
+
+SCREENING_KEEP = 3600           # seconds a finished scan's state is kept
+
+
+def start_screening(job_id: str, out_dir: str, faces: bool, model: str = "",
+                    digest: str = "") -> dict:
+    """Start scoring a case's pictures in the background; the state to poll.
+
+    A scan already running on the case is not started again. Asked with
+    NudeNet when the running one is without (or the other way round), that
+    is said rather than the old scan followed as if it were the new one.
+    """
+    key = _screening_key(out_dir)
+    stop = threading.Event()
+    with SCREENING_LOCK:
+        now = time.time()
+        for old in [k for k, v in SCREENING.items() if not v.get("running")
+                    and now - (v.get("finished") or now) > SCREENING_KEEP]:
+            SCREENING.pop(old, None)
+        state = SCREENING.get(key)
+        if state and state.get("running"):
+            if state.get("nudenet") != bool(model):
+                return {**_screening_view_locked(state), "refused": True,
+                        "error": (
+                    "A scan " + ("with" if state.get("nudenet") else "without")
+                    + " NudeNet is already running on this case. Stop it, "
+                    "then score again " + ("with" if model else "without")
+                    + " NudeNet.")}
+            return {"already": True, **_screening_view_locked(state)}
+        state = {"running": True, "done": 0, "total": 0, "started": now,
+                 "finished": None, "stopped": False,
+                 "nudenet": bool(model), "tally": _Tally(), "result": None,
+                 "error": None, "_pace": Pace(), "_stop": stop}
+        SCREENING[key] = state
+        # Registered before the thread starts, so a window closed at once
+        # still stops it.
+        with LONG_REQUESTS_LOCK:
+            LONG_REQUESTS[f"screening-{key}"] = (stop, "screening")
+    name = os.path.basename(out_dir.rstrip("\\/")) or out_dir
+    logged = {"at": time.time()}
+
+    def update(**changes):
+        with SCREENING_LOCK:
+            state.update(changes)
+
+    def progress(done, total):
+        state["_pace"].feed(done, total, "screening")
+        update(done=done, total=total)
+        now = time.time()
+        if now - logged["at"] >= SCREENING_LOG_EVERY:
+            logged["at"] = now
+            eta = state["_pace"].snapshot().get("eta")
+            print(f"[screening] {name}: {done:,} of {total:,} pictures"
+                  + (f", about {_rough_duration(eta)} left" if eta else "")
+                  + (f"; NudeNet so far: {_tally_text(state['tally'].snapshot())}"
+                     if state["nudenet"] else ""), flush=True)
+
+    def work():
+        print(f"[screening] {name}: scoring pictures"
+              + (f" with NudeNet (model {digest[:12]}…)" if model else "")
+              + " -- in the background; the case can be worked meanwhile",
+              flush=True)
+        try:
+            result = screening.run(out_dir, faces=faces, progress=progress,
+                                   explicit_model=model, explicit_sha256=digest,
+                                   cancel=stop, tally=state["tally"])
+            case = _case_for(job_id)
+            scores = case.derived("screening") if case is not None else {}
+            # Onto every open copy of the case: it may have been reopened --
+            # a new job -- while the scan ran.
+            with JOBS_LOCK:
+                for jid, job in JOBS.items():
+                    if job.get("released") or not _same_dir(job.get("out_dir") or "", out_dir):
+                        continue
+                    for entry in job.get("files") or []:
+                        found = scores.get(entry.get("sha256"))
+                        if found:
+                            apply_screening(entry, found)
+                    _entries_changed(jid)
+            update(result=result, error=result.get("save_error") or None)
+            print(f"[screening] {name}: {result['scored']:,} of {result['images']:,} "
+                  f"pictures scored ({result['unreadable']:,} could not be read)"
+                  + (f"; NudeNet: {_tally_text(result.get('explicit_bands') or {})}"
+                     if model else "")
+                  + (f". {result['save_error']}" if result.get("save_error") else ""),
+                  flush=True)
+        except Exception as exc:  # noqa: BLE001 - said to the page and the console
+            stopped = stop.is_set()
+            update(error=("Screening was stopped; nothing was saved." if stopped
+                          else str(exc)), stopped=stopped)
+            print(f"[screening] {name}: "
+                  + ("stopped; nothing was saved" if stopped else f"stopped -- {exc}"),
+                  flush=True)
+        finally:
+            update(running=False, finished=time.time())
+            with LONG_REQUESTS_LOCK:
+                LONG_REQUESTS.pop(f"screening-{key}", None)
+
+    try:
+        threading.Thread(target=work, name="screening", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - no thread: never "running" forever
+        update(running=False, finished=time.time(), error=f"could not start: {exc}")
+        with LONG_REQUESTS_LOCK:
+            LONG_REQUESTS.pop(f"screening-{key}", None)
+    with SCREENING_LOCK:
+        return _screening_view_locked(state)
+
+
+def stop_screening(job_id: str) -> dict:
+    """Ask a case's running scan to stop at the next picture."""
+    with JOBS_LOCK:
+        out_dir = (JOBS.get(job_id) or {}).get("out_dir") or ""
+    with SCREENING_LOCK:
+        state = SCREENING.get(_screening_key(out_dir)) if out_dir else None
+        if not state or not state.get("running"):
+            return {"stopping": False}
+        state["_stop"].set()
+        return {"stopping": True}
+
+
+def _tally_text(tally: dict) -> str:
+    order = ["Exposed region detected", "Possible exposed region",
+             "None above 35%", "Could not be read"]
+    parts = [f"{tally[k]:,} {k.lower()}" for k in order if tally.get(k)]
+    return ", ".join(parts) or "nothing scored yet"
+
+
+def _screening_view_locked(state: dict) -> dict:
+    """A scan's state for the page, taken with SCREENING_LOCK held: no
+    private keys, with the time left. The worker changes the state only
+    under the same lock, so the copy is of one moment."""
+    view = {k: v for k, v in state.items() if not k.startswith("_")}
+    tally = state.get("tally")
+    view["tally"] = tally.snapshot() if hasattr(tally, "snapshot") else dict(tally or {})
+    speed = state["_pace"].snapshot() if state.get("_pace") else {}
+    view["eta"] = speed.get("eta") if state.get("running") else None
+    return view
+
+
+def screening_state(job_id: str) -> dict:
+    with JOBS_LOCK:
+        out_dir = (JOBS.get(job_id) or {}).get("out_dir") or ""
+    with SCREENING_LOCK:
+        state = SCREENING.get(_screening_key(out_dir)) if out_dir else None
+        return _screening_view_locked(state) if state else {"running": False, "result": None}
 
 
 def apply_screening(entry: dict, found: dict) -> None:

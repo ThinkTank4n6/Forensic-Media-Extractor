@@ -131,8 +131,15 @@ at all.
   from file** (the wheel, or the `320n.onnx` inside it). A file that is not
   NudeNet's shape is refused. What is installed is recorded by SHA-256,
   and every picture it scores keeps that SHA-256, in the case and in
-  `screening.csv`. Then tick **Also run the NudeNet add-on** before
-  scoring, and filter on **Exposed regions (NudeNet)**: *Exposed region
+  `screening.csv`. **Test on a picture…** (under the add-on, once it is
+  installed) runs the model on one picture you choose and says what it
+  found -- try it on a picture whose content you know before trusting a
+  scan of a case. Then tick **Also run the NudeNet add-on** before
+  scoring. **The scan runs in the background**: the page shows how many
+  pictures are done, the time left and NudeNet's tally so far, the title
+  bar shows the percentage, the console logs a line a minute, and the case
+  can be worked meanwhile. When it ends, filter on **Exposed regions
+  (NudeNet)**: *Exposed region
   detected* (60% or more), *Possible exposed region* (35%–60%), *None
   above 35%* (not "clear": a weaker candidate may have been there),
   *Could not be read*. Covered regions and faces are listed in

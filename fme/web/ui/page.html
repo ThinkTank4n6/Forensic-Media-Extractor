@@ -670,6 +670,8 @@ ticked: a note written for this case alone may name people or places.">
     </div>
     <div class="row">
       <button class="secondary" id="screen-scan">Score the images in this run</button>
+      <button class="secondary" id="screen-stop" style="display:none;"
+              title="Stop scoring at the next picture. Nothing from this scan is saved.">Stop</button>
     </div>
 
     <div class="err" id="sim-err"></div>
@@ -913,6 +915,10 @@ desk where a case should never open in view of the room.">
         <button class="secondary" id="set-nudenet-remove" style="align-self:flex-end; display:none;">Remove</button>
       </div>
       <p class="hint" id="set-nudenet-state" style="margin:4px 0 0;"></p>
+      <div class="row" id="set-nudenet-test-row" style="margin-top:4px; display:none;">
+        <button class="secondary tiny" id="set-nudenet-test">Test on a picture…</button>
+        <span class="hint" id="set-nudenet-test-result"></span>
+      </div>
       <p class="hint" id="set-token" style="margin-top:10px;"></p>
       <p class="hint">Kept in <span class="p" id="set-where"></span></p>
       <div class="err" id="set-err"></div>

@@ -4159,6 +4159,15 @@ async function openCase(outDir) {
     enterReview((st.summary && st.summary.image) || outDir);
     hideIfAsked();
     await loadCase();
+    // A screening scan still going on this case is followed again, so its
+    // progress is on the page after a reload or a reopen (v2026.12.350).
+    api(`/api/screening/status?job=${encodeURIComponent(d.job_id)}`).then(scan => {
+      if (scan.running && d.job_id === jobId) {
+        $("screen-scan").disabled = true;
+        followScreening(d.job_id, scan).catch(e => { $("sim-err").textContent = e.message; })
+          .finally(screenButtonsIdle);
+      }
+    }).catch(() => {});
     render();
     // Straight to the case itself, which is what opening one is for.
     showTab("review");
@@ -4836,6 +4845,7 @@ async function showNudenet(given) {
         `Download ${esc(d.pypi || "nudenet")} from PyPI here, or install the ` +
         `.whl or its 320n.onnx from a file.`;
     $("set-nudenet-remove").style.display = d.installed ? "" : "none";
+    $("set-nudenet-test-row").style.display = d.installed ? "" : "none";
     if ($("screen-nudenet-row")) {
       // Ticked when it becomes available, so installing it is enough to use
       // it; unticked while it is not there. A choice made since is kept.
@@ -4876,6 +4886,28 @@ $("set-nudenet-install").addEventListener("click", () => {
   }
   nudenetAction({action: "install", path}, "Checking and installing the model…");
 });
+// Run the installed model on one picture whose content the examiner knows,
+// before trusting a scan of a whole case (v2026.12.350).
+$("set-nudenet-test").addEventListener("click", () =>
+  openBrowser(async path => {
+    const line = $("set-nudenet-test-result");
+    line.textContent = "Running the model on " + path.split(/[\\/]/).pop() + "…";
+    try {
+      const d = await api("/api/addons/nudenet/test", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({path})});
+      line.innerHTML = d.unreadable
+        ? `<span class="warn">That picture could not be read.</span>`
+        : `<strong>${esc(d.explicit_band)}</strong>` +
+          (d.found.length
+            ? ": " + d.found.map(f => `${esc(f.label.toLowerCase().replace(/_/g, " "))} ` +
+                                      `${Math.round(f.score * 100)}%`).join(", ")
+            : " — the model found no region at 20% or more") +
+          `<br><span class="hint">A lead, not a finding. If a picture you know is ` +
+          `explicit shows only faces or feet here, say so: the labels may be in ` +
+          `the wrong order.</span>`;
+    } catch (e) { line.innerHTML = `<span class="warn">${esc(e.message)}</span>`; }
+  }, "", "Choose a picture to test the model on"));
+
 $("set-nudenet-remove").addEventListener("click", () => {
   if (!confirm("Remove the NudeNet add-on from this machine?")) return;
   nudenetAction({action: "remove"}, "Removing…");
@@ -7157,40 +7189,98 @@ $("frames-match").addEventListener("click", async () => {
 $("screen-scan").addEventListener("click", async () => {
   $("sim-err").textContent = "";
   if (!jobId) { $("sim-err").textContent = "Run an extraction first."; return; }
+  const withNudenet = !!($("screen-nudenet") && $("screen-nudenet").checked &&
+                         $("screen-nudenet-row").style.display !== "none");
   $("screen-scan").disabled = true;
-  $("screen-scan").textContent = "Scoring…";
   try {
-    const withNudenet = !!($("screen-nudenet") && $("screen-nudenet").checked);
-    const d = await api("/api/screening/scan", {
+    // Started on the server's own thread (v2026.12.350); this follows it.
+    // Refused (409) when a scan with other settings is already running.
+    const first = await api("/api/screening/scan", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({job: jobId, explicit: withNudenet})});
-    const bands = Object.entries(d.bands || {})
-      .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
-      (d.explicit_model
-        ? "<br>NudeNet: " + Object.entries(d.explicit_bands || {})
-            .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
-          ` <span class="hint">(model SHA-256 ${esc(d.explicit_model.slice(0, 12))}…` +
-          (d.explicit_failed ? `; ${d.explicit_failed.toLocaleString()} picture(s) it could not read` : "") +
-          `)</span>` : "");
-    $("sim-result").innerHTML =
-      `Scored <strong>${d.scored.toLocaleString()}</strong> of ` +
-      `${d.images.toLocaleString()} image(s)` +
-      (d.unreadable ? `; ${d.unreadable.toLocaleString()} could not be read` : "") +
-      `.<br>${bands}<br>` +
-      `<span class="hint">Filter on it under <em>Skin-tone proportion</em>` +
-      (d.explicit_model ? ` and <em>Exposed regions (NudeNet)</em>` : "") + `. ` +
-      `It says how much of a picture is in a skin-tone color band, nothing ` +
-      `more: a low score is not "cleared".</span>`;
-    $("sim-result").style.display = "block";
-    const st = await api(`/api/status?job_id=${jobId}`);
-    files = takeFiles(st, []);
-    render();
-    if (pane === "filters") renderFilters();
+    await followScreening(jobId, first);
   } catch (e) { $("sim-err").textContent = e.message; }
-  finally {
-    $("screen-scan").disabled = false;
-    $("screen-scan").textContent = "Score the images in this run";
+  finally { screenButtonsIdle(); }
+});
+
+function screeningLine(s) {
+  const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
+  return `Scoring <strong>${count(s.done)}</strong> of ${count(s.total || 0)} picture(s)` +
+    (s.total ? ` — ${pct}%` : "") +
+    (typeof s.eta === "number" ? ` · about ${durationText(s.eta)} left` : "") +
+    (s.nudenet ? `<br>NudeNet so far: ` + (Object.entries(s.tally || {})
+        .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") || "nothing yet")
+      : "") +
+    `<br><span class="hint">Running on its own: the case can be worked ` +
+    `meanwhile, and the title bar shows how far it has got.</span>`;
+}
+
+// One follower at a time: a case reopened while its scan runs starts a new
+// one, and the old must neither keep drawing nor reset the button.
+let screenFollow = 0, screenActive = false;
+function screenButtonsIdle() {
+  if (screenActive) return;          // a newer follower owns the buttons
+  $("screen-scan").disabled = false;
+  $("screen-scan").textContent = "Score the images in this run";
+}
+async function followScreening(job, state) {
+  const mine = ++screenFollow;
+  screenActive = true;
+  let s = state;
+  $("screen-stop").style.display = "inline-block";
+  try {
+    while (s && s.running) {
+      $("screen-scan").textContent = s.total
+        ? `Scoring… ${Math.round(s.done / s.total * 100)}%` : "Scoring…";
+      $("sim-result").innerHTML = screeningLine(s);
+      $("sim-result").style.display = "block";
+      await new Promise(r => setTimeout(r, 1500));
+      if (job !== jobId || mine !== screenFollow) return;  // another case or follower
+      s = await api(`/api/screening/status?job=${encodeURIComponent(job)}`);
+    }
+  } finally {
+    if (mine === screenFollow) {
+      screenActive = false;
+      $("screen-stop").style.display = "none";
+    }
   }
+  // Checked again: the case may have changed during the last look.
+  if (job !== jobId || mine !== screenFollow) return;
+  if (s.error) throw new Error(s.error);
+  const d = s.result;
+  if (!d) return;
+  const bands = Object.entries(d.bands || {})
+    .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
+    (d.explicit_model
+      ? "<br>NudeNet: " + Object.entries(d.explicit_bands || {})
+          .map(([k, n]) => `${esc(k)}: ${n.toLocaleString()}`).join(" · ") +
+        ` <span class="hint">(model SHA-256 ${esc(d.explicit_model.slice(0, 12))}…` +
+        (d.explicit_failed ? `; ${d.explicit_failed.toLocaleString()} picture(s) it could not read` : "") +
+        `)</span>` : "");
+  $("sim-result").innerHTML =
+    `Scored <strong>${d.scored.toLocaleString()}</strong> of ` +
+    `${d.images.toLocaleString()} image(s)` +
+    (d.unreadable ? `; ${d.unreadable.toLocaleString()} could not be read` : "") +
+    `.<br>${bands}<br>` +
+    `<span class="hint">Filter on it under <em>Skin-tone proportion</em>` +
+    (d.explicit_model ? ` and <em>Exposed regions (NudeNet)</em>` : "") + `. ` +
+    `It says how much of a picture is in a skin-tone color band, nothing ` +
+    `more: a low score is not "cleared".</span>`;
+  $("sim-result").style.display = "block";
+  const st = await api(`/api/status?job_id=${jobId}`);
+  files = takeFiles(st, []);
+  render();
+  if (pane === "filters") renderFilters();
+}
+
+$("screen-stop").addEventListener("click", async () => {
+  if (!jobId) return;
+  try {
+    await api("/api/screening/stop", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({job: jobId})});
+    $("screen-stop").textContent = "Stopping…";
+    setTimeout(() => { $("screen-stop").textContent = "Stop"; }, 3000);
+  } catch (e) { $("sim-err").textContent = e.message; }
 });
 
 $("sim-scan").addEventListener("click", async () => {

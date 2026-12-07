@@ -4,6 +4,58 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.350 — screening in the background; NudeNet tried on one picture; older cases open in seconds
+
+From an examiner's console on v2026.12.348: a NudeNet scan of a case of a few
+hundred thousand pictures showed nothing for its whole length, and older
+cases spent minutes on "Restoring earlier work".
+
+- **Screening runs in the background, with progress.** It ran inside the
+  request: "Scoring…" for an hour, nothing in the console, and its result
+  only at the very end -- so a scan still running looked like a scan that
+  had found nothing. It now runs on a thread of its own: the page shows how
+  many pictures are done, the time left and NudeNet's tally so far; the
+  title bar shows the percentage; the console logs a line a minute and the
+  totals at the end; the case can be worked meanwhile; a second Score is
+  not a second scan; a case reopened during a scan follows it and gets its
+  result; closing the window stops it (`start_screening`,
+  `/api/screening/status`).
+- **Test on a picture.** Settings → Add-on: NudeNet → **Test on a
+  picture…** runs the installed model on one picture and says what it found
+  and how sure it is, also in the console -- so it can be seen working on a
+  picture whose content is known before a case is trusted to it
+  (`/api/addons/nudenet/test`).
+- **Older cases open in seconds, not minutes.** Reading back a case's
+  hash-set matches took 195 s on the examiner's hard drive: the rows were
+  read in hash order, scattered across a case.db that also holds every
+  picture's content description and faces, one seek each. They are now read
+  in the order they lie in the file (`casedb._read_derived`). Clearing
+  1,607 old texture renders took 94 s: a "kind LIKE" in the DELETE read the
+  whole table for every 500 files. The kinds are worked out first and each
+  deleted by the key (`drop_derived`).
+
+Reviewed, and fixed from the review before release:
+- **Reading results back is one statement**, so one snapshot: as two (the
+  row ids, then the rows), a scan writing through another connection in
+  between could leave rows out -- and a later merge would save the gap.
+- **A status check at the moment a scan ended could fail** (its state was
+  copied while the scan wrote to it); the state is now changed and copied
+  under one lock, the tally through a lock of its own.
+- **Score with NudeNet while a scan without it runs** was quietly the old
+  scan; it is now refused, saying so. **A scan can be stopped** (Stop,
+  beside Score); nothing from it is saved.
+- **A scan whose scores could not be written to the case** said nothing,
+  and the page showed the older scores as its result; it now says so.
+- A finished scan's result is not drawn onto a case opened since; two
+  followers of one scan no longer fight over the buttons; finished scans
+  are forgotten after an hour; a scan is registered to be stopped with the
+  window before its thread starts; the kinds a prefix names are found one
+  index entry at a time.
+
+Tests: `tests/test_screening_background.py` (also stop, refusal, a second
+scan and a failure); `tests/test_endpoints.py` follows the scan to its
+result.
+
 ## v2026.12.349 — resume from the case list; progress in the title bar; Copy diagnostics
 
 The three suggestions from v2026.12.348's review.
