@@ -63,7 +63,7 @@ def main() -> int:
         time.sleep(0.2)
     time.sleep(1.0)
     stopped = multiprocessing.active_children()[0]
-    os.kill(stopped.pid, signal.SIGSTOP)
+    __import__("_proc").stop(stopped.pid)
     worker.join(180)
     summary = outcome.get("summary") or {}
     ok = not worker.is_alive()
@@ -79,7 +79,7 @@ def main() -> int:
     ok &= said
     print(f"and the stall recorded in its summary: {said}")
     try:
-        os.kill(stopped.pid, signal.SIGKILL)
+        __import__("_proc").kill(stopped.pid)
     except OSError:
         pass
     shutil.rmtree(root, ignore_errors=True)

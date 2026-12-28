@@ -35,6 +35,13 @@ if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     if _browsers and os.path.isdir(_browsers):
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _browsers
 
+# On Windows the temporary folder can come as a short name
+# (C:\Users\RUNNER~1\...), and the program shows a folder by its long one,
+# so a test that looked for the path it had made never found it on the page
+# (GitHub's Windows runner, v2026.12.353). Every test gets the long name.
+if os.name == "nt":
+    tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
+
 DATA = tempfile.mkdtemp(prefix="fme_test_data-")
 os.environ["FME_DATA_DIR"] = DATA
 os.environ["XDG_CONFIG_HOME"] = os.path.join(DATA, "config")

@@ -211,6 +211,12 @@ def doctor() -> int:
     mixed = media_core.mixed_install()
     if mixed:
         print(f"  WARNING     : {mixed}")
+    # Windows has no zone database of its own: without tzdata every time is UTC.
+    from fme.engines import timeutil
+    known = len(timeutil.available_zones())
+    print(f"  time zones  : {known:,} known" if known else
+          "  WARNING     : no time zones are known, so every time is shown in "
+          "UTC (pip install tzdata)")
     for module, what in (("flask", "the browser interface"),
                          ("waitress", "a faster server, no warning"),
                          ("pytsk3", "exFAT, NTFS, HFS+, ext2/3/4 (APFS is read by the vendored reader)"),

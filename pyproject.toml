@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forensic-media-extractor"
-version = "2026.12.352"
+version = "2026.12.353"
 description = "Recover images, video and audio from forensic images, devices, folders, packages and databases, and export for review platforms"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,6 +29,7 @@ full = [
     "pillow>=10.0",            # visual similarity, report thumbnails
     "py7zr>=0.20",             # media inside 7z archives
     "waitress>=2.1",           # threaded server, no development warning
+    "tzdata>=2024.1",          # time zones: Windows has no database of its own
     "zstandard>=0.22",         # Snapchat LZC content bundles
     "opencv-python-headless>=4.8",  # frames from videos a browser cannot play
     "pillow-heif>=0.16",       # HEIC photographs, which iPhones write

@@ -85,13 +85,13 @@ def main() -> int:
         children = multiprocessing.active_children()
         for child in children:
             try:
-                os.kill(child.pid, signal.SIGSTOP)
+                __import__("_proc").stop(child.pid)
             except OSError:
                 pass
         time.sleep(0.9)
         for child in children:
             try:
-                os.kill(child.pid, signal.SIGCONT)
+                __import__("_proc").cont(child.pid)
             except OSError:
                 pass
         time.sleep(0.1)

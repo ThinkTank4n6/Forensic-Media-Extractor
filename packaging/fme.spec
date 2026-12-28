@@ -107,12 +107,21 @@ for module in ("PIL", "cv2", "numpy", "flask", "waitress", "cheroot",
                # The window of its own (v2026.12.348): pywebview, its
                # WebView2 DLLs (data files), and pythonnet, which it drives
                # WinForms through. Without them the build opens a browser.
-               "webview", "clr_loader", "pythonnet"):
+               "webview", "clr_loader", "pythonnet",
+               # Windows has no time zone database of its own (v2026.12.353).
+               "tzdata"):
     try:
         datas += collect_data_files(module)
         hiddenimports.append(module)
     except Exception as exc:  # noqa: BLE001 - absent is fine
         print(f"[fme.spec] not bundling {module}: {exc}")
+
+# zoneinfo reads a zone as a resource of the package tzdata.zoneinfo.<Area>,
+# found by name at run time.
+try:
+    hiddenimports += collect_submodules("tzdata")
+except Exception as exc:  # noqa: BLE001 - absent is fine off Windows
+    print(f"[fme.spec] not bundling tzdata's zones: {exc}")
 
 # pywebview picks its platform module by name at run time.
 try:

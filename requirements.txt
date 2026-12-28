@@ -171,6 +171,13 @@ zstandard>=0.22
 # thumbnails at once stalls, and it prints a development-server warning.
 # Waitress has neither limitation and is used automatically when present.
 waitress>=2.1
+
+# The time zone database. Windows has none Python can read, so without this
+# no zone but UTC is known there: a report asked for in Eastern time is
+# written in UTC (and says so), and the year and month filters count in UTC
+# (v2026.12.353, found by the first full run of the tests on Windows).
+# Linux and macOS have their own; it is harmless there.
+tzdata>=2024.1
 # The shared hash store over TLS, threaded (with cryptography above).
 cheroot>=10.0
 

@@ -56,6 +56,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import uuid
 from typing import Optional
 
@@ -219,16 +220,30 @@ def place_file(src: str, dest: str, mode: str) -> str:
         if mode == "hardlink":
             try:
                 os.link(src, scratch)
-                os.replace(scratch, dest)
+                _replace(scratch, dest)
                 return "linked"
             except (OSError, NotImplementedError):
                 _drop(scratch)  # different volume, or no hard links here
         shutil.copy2(src, scratch)
-        os.replace(scratch, dest)
+        _replace(scratch, dest)
         return "copied"
     except BaseException:
         _drop(scratch)
         raise
+
+
+def _replace(scratch: str, dest: str) -> None:
+    """os.replace, tried again where Windows refuses it for a moment: two
+    exports placing the same name at once, and the one that came second was
+    told "Access is denied" while the first was mid-rename (v2026.12.353)."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+        try:
+            os.replace(scratch, dest)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def _drop(path: str) -> None:

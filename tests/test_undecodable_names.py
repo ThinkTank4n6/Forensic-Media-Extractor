@@ -36,9 +36,9 @@ def check(label, good, detail=""):
     print(f"{label}{(': ' + detail) if detail else ''} -- {'ok' if good else 'WRONG'}")
 
 
-check("an escaped byte is shown as \\xNN", media_core.writable_text(os.fsdecode(b"caf\xe9")) == "caf\\xe9")
+check("an escaped byte is shown as \\xNN", media_core.writable_text(b"caf\xe9".decode("utf-8", "surrogateescape")) == "caf\\xe9")
 check("and its bytes can be had back from that",
-      media_core.writable_text(os.fsdecode(b"caf\xe9")).encode().decode("unicode_escape")
+      media_core.writable_text(b"caf\xe9".decode("utf-8", "surrogateescape")).encode().decode("unicode_escape")
       .encode("latin-1") == b"caf\xe9")
 check("an unpaired UTF-16 surrogate (NTFS allows one) is shown, not refused",
       media_core.writable_text("a\ud83db") == "a\\ud83db")

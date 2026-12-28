@@ -115,6 +115,7 @@ authoritative text. In summary:
 | Flask, Werkzeug, Jinja2, MarkupSafe, itsdangerous, click | BSD-3-Clause |
 | blinker | MIT |
 | waitress | Zope Public License 2.1 |
+| tzdata | Apache-2.0 |
 | cheroot | BSD-3-Clause |
 | Pillow | MIT-CMU (HPND) |
 | NumPy | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) |

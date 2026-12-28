@@ -53,7 +53,7 @@ class FailingDisk(media_core.DeviceReader):
 
     def __init__(self, path, bad=(), short_at=None):
         self.path = self.name = path
-        self._fd = os.open(path, os.O_RDONLY)
+        self._fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         self.sector = 512
         self.size = os.path.getsize(path)
         self.bad = set(bad)

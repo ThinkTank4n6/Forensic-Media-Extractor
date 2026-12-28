@@ -85,14 +85,22 @@ check("the header says which times the zone applies to",
 
 print("\nexports that write a moment, on two lab machines")
 answers = {}
+# A process on Windows cannot change its own zone (no time.tzset), so there
+# both "machines" are this one: the epochs are still checked, the
+# difference between two zones is not.
+change_zone = getattr(time, "tzset", None)
+if change_zone is None:
+    print("(this system cannot change a running process's zone; two zones not checked)")
 for lab in ("America/New_York", "Asia/Tokyo"):
-    os.environ["TZ"] = lab
-    time.tzset()
+    if change_zone:
+        os.environ["TZ"] = lab
+        change_zone()
     answers[lab] = (c4all_export.epoch(CAMERA), lava_export.epoch(CAMERA),
                     c4all_export.epoch(CAMERA + "+00:00"),
                     lava_export.epoch(CAMERA + "+00:00"))
-os.environ.pop("TZ", None)
-time.tzset()
+if change_zone:
+    os.environ.pop("TZ", None)
+    change_zone()
 ny, tokyo = answers["America/New_York"], answers["Asia/Tokyo"]
 check("C4All and LAVA give a zone-less time no epoch",
       ny[:2] == ("", None) and tokyo[:2] == ("", None), f"{ny[:2]} / {tokyo[:2]}")

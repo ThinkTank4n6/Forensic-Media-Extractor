@@ -4,6 +4,49 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.353 — Windows: the time zones that were never there, and tests that only ran on Linux
+
+The Windows Smoke Test ran the whole test suite on Windows for the first
+time: 228 passed, 23 failed. Until now the full suite had only ever run
+on Linux, and the program is used on Windows.
+
+**A fault in the program on Windows.**
+- **No time zone but UTC was known.** Windows has no time zone database
+  Python can read; the `tzdata` package supplies one, and it was in no
+  requirements file and so in no Windows build. A report asked for in
+  Eastern time was written in UTC (and labeled UTC), and the year and
+  month filters counted in UTC. `tzdata` is now a requirement, bundled
+  by the build, and a build without it is refused; `doctor` says how
+  many zones it knows. Five of the 23 failures were this.
+- **Two exports placing the same file at once**: the second was told
+  "Access is denied" while the first was mid-rename. The rename is tried
+  again for under a second.
+
+**Tests that could only pass on Linux**, and so checked nothing on
+Windows. Made to run there:
+- the three carve tests that freeze or kill a worker used signals Windows
+  does not have (`tests/_proc.py` now does it on both);
+- the two bad-sector tests opened their stand-in disk without the binary
+  flag, so Windows read it as text;
+- the temporary folder came as a short name (`RUNNER~1`) the page never
+  shows, so two browser tests looked for a path that was not there;
+- a folder named with `?`, a file name holding a byte that is not text,
+  and a process changing its own zone: none is possible on Windows, and
+  each test now uses what is, or says what it could not check.
+
+**Not explained yet** (8 of the 23). Each needs the next Windows run's
+output, since nothing here can run Windows: `test_aapl_tiled_astc`
+(the evidence name of a texture), `test_browser_flow_346` (two rows of
+tiles at 1280 x 720), `test_engine_honesty_320` and
+`test_source_unavailable` and `test_upgrade_keeps_cases` (a file moved
+or removed while still open, which Windows refuses), `test_settings`,
+`test_store_names` (two writers closing in one folder),
+`test_video_isolation`. Some of these may be faults in the program on
+Windows and not in the test.
+
+Not run here: anything on Windows. Every change above is checked on
+Linux only; the Windows run is the check.
+
 ## v2026.12.352 — a case can be pointed at evidence that was moved; the first Security scans results
 
 - **Locate evidence.** The case list shows the path the run was made

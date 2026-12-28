@@ -78,7 +78,7 @@ def carve(image: str, out: str, *, kill_after: float = 0.0,
         time.sleep(kill_after)
         children = multiprocessing.active_children()
         if children:
-            os.kill(children[0].pid, signal.SIGKILL)
+            __import__("_proc").kill(children[0].pid)
             outcome["killed"] = True
     if cancel_after:
         while time.time() - started < 60 and len(multiprocessing.active_children()) < 2:

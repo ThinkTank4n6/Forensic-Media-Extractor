@@ -14,3 +14,4 @@ build_info.json
 /hash_store.db
 /logs/
 .fme_files_cache.json
+/FME-v*-windows.zip*

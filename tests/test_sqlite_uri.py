@@ -23,7 +23,9 @@ shutil.rmtree(ROOT, ignore_errors=True)
 os.makedirs(ROOT)
 
 print("a database in an awkwardly named folder")
-for name in ("Case #12", "50% done", "what?", "a b", "x&mode=rwc", "ünïcode"):
+# Windows allows no "?" in a name; the rest are as awkward there as anywhere.
+for name in ("Case #12", "50% done", "what?" if os.name != "nt" else "what;now",
+             "a b", "x&mode=rwc", "ünïcode"):
     folder = os.path.join(ROOT, name)
     os.makedirs(folder)
     path = os.path.join(folder, "case.db")
