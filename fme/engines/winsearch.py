@@ -41,6 +41,7 @@ import json
 import os
 import re
 import sqlite3
+from fme import sqlwatch
 import time
 import struct
 import sys
@@ -298,7 +299,7 @@ def index_map(path: str) -> dict:
     """
     found = {}
     try:
-        con = sqlite3.connect(ro_uri(path, immutable=True), uri=True)
+        con = sqlwatch.named("evidence", ro_uri(path, immutable=True), uri=True)
     except sqlite3.Error:
         return found
 

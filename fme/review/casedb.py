@@ -29,6 +29,7 @@ import datetime as _dt
 import json
 import os
 import sqlite3
+from fme import sqlwatch
 import threading
 from typing import Optional
 
@@ -226,6 +227,9 @@ CREATE TABLE IF NOT EXISTS undo_items (
 
 CREATE INDEX IF NOT EXISTS decisions_category ON decisions(category);
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
+-- v2026.12.351, from the audit of every statement (docs/QUERIES.md):
+-- removing a flag read every flagged file to find its own.
+CREATE INDEX IF NOT EXISTS file_flags_flag ON file_flags(flag_id);
 """
 
 
@@ -287,7 +291,7 @@ class CaseDB:
         # together each read "none for thirty minutes" and each made one.
         self._snapshotting = threading.Lock()
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        self._con = sqlite3.connect(self.path, check_same_thread=False)
+        self._con = sqlwatch.named("case", self.path, check_same_thread=False)
         self._con.row_factory = sqlite3.Row
         # Write-ahead logging, so a hard kill loses at most the last statement
         # rather than the case -- on a local disk. WAL needs shared-memory
@@ -1362,9 +1366,9 @@ class CaseDB:
         with self._guard():
             self._con.commit()
         from fme.sqlite_uri import ro_uri  # lazy: nothing else here imports fme
-        source = sqlite3.connect(ro_uri(self.path), uri=True)
+        source = sqlwatch.named("case", ro_uri(self.path), uri=True)
         try:
-            backup = sqlite3.connect(target)
+            backup = sqlwatch.named("case backup", target)
             source.backup(backup)
             backup.close()
         finally:

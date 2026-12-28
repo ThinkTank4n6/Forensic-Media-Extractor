@@ -1,0 +1,540 @@
+# Every statement FME runs against a database
+
+Made by `tools/query_audit.py` from a run of the test suite with `FME_SQL_AUDIT` set; do not edit by hand. Values are taken out of each statement. **SCAN** marks a statement that reads, row by row and with no index, a whole table that grows with the evidence. That is the right plan for a statement that wants every row; CHANGELOG v2026.12.351 says which were changed and which left.
+
+310 statements in 12 databases.
+
+## LAVA export (31)
+
+- `(a script of statements)`
+- `COMMIT`
+- `CREATE TABLE "media_extraction_summary" (property TEXT, property_value TEXT)`
+- `CREATE TABLE "recovered_media_carved" ( capture_timestamp INTEGER, camera TEXT, latitude REAL, longitude REAL, modified_timestamp INTEGER, accessed_timestamp INTEGER, created_timestamp INTEGER, media TEXT, filename TEXT, media_type TEXT, extension TEXT, size_bytes INTEGER, deleted TEXT, source_path TEXT, file_system TEXT, partition TEXT, byte_offset TEXT, signature TEXT, md5 TEXT, sha1 TEXT, sha256 TEXT, notes TEXT)`
+- `CREATE TABLE "recovered_media_filesystem" ( capture_timestamp INTEGER, camera TEXT, latitude REAL, longitude REAL, modified_timestamp INTEGER, accessed_timestamp INTEGER, created_timestamp INTEGER, media TEXT, filename TEXT, media_type TEXT, extension TEXT, size_bytes INTEGER, deleted TEXT, source_path TEXT, file_system TEXT, partition TEXT, byte_offset TEXT, signature TEXT, md5 TEXT, sha1 TEXT, sha256 TEXT, notes TEXT)`
+- `CREATE TABLE "recovered_media_folder" ( capture_timestamp INTEGER, camera TEXT, latitude REAL, longitude REAL, modified_timestamp INTEGER, accessed_timestamp INTEGER, created_timestamp INTEGER, media TEXT, filename TEXT, media_type TEXT, extension TEXT, size_bytes INTEGER, deleted TEXT, source_path TEXT, file_system TEXT, partition TEXT, byte_offset TEXT, signature TEXT, md5 TEXT, sha1 TEXT, sha256 TEXT, notes TEXT)`
+- `INSERT INTO "media_extraction_summary" VALUES (?+)`
+- `INSERT INTO "recovered_media_carved" (capture_timestamp, camera, latitude, longitude, modified_timestamp, accessed_timestamp, created_timestamp, media, filename, media_type, extension, size_bytes, deleted, source_path, file_system, partition, byte_offset, signature, md5, sha1, sha256, notes) VALUES (?+)`
+- `INSERT INTO "recovered_media_filesystem" (capture_timestamp, camera, latitude, longitude, modified_timestamp, accessed_timestamp, created_timestamp, media, filename, media_type, extension, size_bytes, deleted, source_path, file_system, partition, byte_offset, signature, md5, sha1, sha256, notes) VALUES (?+)`
+- `INSERT INTO "recovered_media_folder" (capture_timestamp, camera, latitude, longitude, modified_timestamp, accessed_timestamp, created_timestamp, media, filename, media_type, extension, size_bytes, deleted, source_path, file_system, partition, byte_offset, signature, md5, sha1, sha256, notes) VALUES (?+)`
+- `INSERT INTO _artifact_pattern_to_file (artifact_search_pattern_id, file_path_id) VALUES (?+)`
+- `INSERT INTO _artifact_search_patterns (module_name, artifact_name, regex) VALUES (?+)`
+- `INSERT INTO _file_path_list (file_path) VALUES (?)`
+- `INSERT OR IGNORE INTO _lava_media_items (id, source_path, extraction_path, type, metadata, created_at, updated_at, is_embedded) VALUES (?+)`
+- `INSERT OR IGNORE INTO _lava_media_references (id, media_item_id, module_name, artifact_name, name) VALUES (?+)`
+- `PRAGMA table_info("media_extraction_summary")`
+- `PRAGMA table_info("recovered_media_carved")`
+- `PRAGMA table_info("recovered_media_filesystem")`
+- `PRAGMA table_info("recovered_media_folder")`
+- `SELECT COUNT(*) FROM "media_extraction_summary"`
+  - plan: SCAN media_extraction_summary
+- `SELECT COUNT(*) FROM "recovered_media_carved"`
+  - plan: SCAN recovered_media_carved
+- `SELECT COUNT(*) FROM "recovered_media_carved" t LEFT JOIN _lava_media_references r ON r.id = t."media" WHERE t."media" IS NOT NULL AND t."media" != "" AND r.id IS NULL`
+  - plan: SCAN t; SEARCH r USING COVERING INDEX sqlite_autoindex__lava_media_references_1 (id=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM "recovered_media_filesystem"`
+  - plan: SCAN recovered_media_filesystem
+- `SELECT COUNT(*) FROM "recovered_media_filesystem" t LEFT JOIN _lava_media_references r ON r.id = t."media" WHERE t."media" IS NOT NULL AND t."media" != "" AND r.id IS NULL`
+  - plan: SCAN t; SEARCH r USING COVERING INDEX sqlite_autoindex__lava_media_references_1 (id=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM "recovered_media_folder"`
+  - plan: SCAN recovered_media_folder
+- `SELECT COUNT(*) FROM "recovered_media_folder" t LEFT JOIN _lava_media_references r ON r.id = t."media" WHERE t."media" IS NOT NULL AND t."media" != "" AND r.id IS NULL`
+  - plan: SCAN t; SEARCH r USING COVERING INDEX sqlite_autoindex__lava_media_references_1 (id=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM _lava_media_references r LEFT JOIN _lava_media_items i ON i.id = r.media_item_id WHERE i.id IS NULL`
+  - plan: SCAN r; SEARCH i USING COVERING INDEX sqlite_autoindex__lava_media_items_1 (id=?) LEFT-JOIN
+- `SELECT DISTINCT module_name, artifact_name FROM _lava_media_references`
+  - plan: SCAN _lava_media_references; USE TEMP B-TREE FOR DISTINCT
+- `SELECT id, extraction_path FROM _lava_media_items`
+  - plan: SCAN _lava_media_items
+- `SELECT name FROM sqlite_master WHERE type=?`
+  - plan: SCAN sqlite_master
+- `SELECT r.name, i.extraction_path FROM _lava_media_references r JOIN _lava_media_items i ON i.id = r.media_item_id`
+  - plan: SCAN r; SEARCH i USING INDEX sqlite_autoindex__lava_media_items_1 (id=?)
+
+## NSRL file (11)
+
+Not FME's own file: read-only, and no index can be added to it.
+
+- `PRAGMA table_info("FILE")`
+- `PRAGMA table_info("METADATA")`
+- `SELECT "md5" FROM "FILE" WHERE "md5" IS NOT NULL AND "md5" != "" LIMIT ?`
+  - plan: SCAN FILE
+- `SELECT "md5" FROM "METADATA" WHERE "md5" IS NOT NULL AND "md5" != "" LIMIT ?`
+  - plan: SCAN f; BLOOM FILTER ON p (package_id=?); SEARCH p USING AUTOMATIC COVERING INDEX (package_id=?)
+- `SELECT "md5", "sha1", "sha256", "file_name", "file_size" FROM "FILE"`
+  - plan: SCAN FILE
+- `SELECT "md5", "sha1", "sha256", "file_name", "file_size", "product_name" FROM "METADATA"`
+  - plan: SCAN f; BLOOM FILTER ON p (package_id=?); SEARCH p USING AUTOMATIC COVERING INDEX (package_id=?)
+- `SELECT "sha1" FROM "FILE" WHERE "sha1" IS NOT NULL AND "sha1" != "" LIMIT ?`
+  - plan: SCAN FILE
+- `SELECT "sha1" FROM "METADATA" WHERE "sha1" IS NOT NULL AND "sha1" != "" LIMIT ?`
+  - plan: SCAN f; BLOOM FILTER ON p (package_id=?); SEARCH p USING AUTOMATIC COVERING INDEX (package_id=?)
+- `SELECT "sha256" FROM "FILE" WHERE "sha256" IS NOT NULL AND "sha256" != "" LIMIT ?`
+  - plan: SCAN FILE
+- `SELECT "sha256" FROM "METADATA" WHERE "sha256" IS NOT NULL AND "sha256" != "" LIMIT ?`
+  - plan: SCAN f; BLOOM FILTER ON p (package_id=?); SEARCH p USING AUTOMATIC COVERING INDEX (package_id=?)
+- `SELECT name FROM sqlite_master WHERE type IN (?+)`
+  - plan: SCAN sqlite_master
+
+## case (93)
+
+- `(a script of statements)`
+- `ALTER TABLE categories ADD COLUMN key TEXT NOT NULL DEFAULT ?`
+- `ALTER TABLE flags ADD COLUMN key TEXT NOT NULL DEFAULT ?`
+- `COMMIT`
+- `DELETE FROM categories WHERE code IN (?+)`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `DELETE FROM categories WHERE code=?`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `DELETE FROM decisions WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `DELETE FROM derived WHERE kind = ? AND sha256 IN (?)`
+  - plan: SEARCH derived USING INDEX sqlite_autoindex_derived_1 (kind=? AND sha256=?)
+- `DELETE FROM derived WHERE kind = ? AND sha256 IN (?+)`
+  - plan: SEARCH derived USING INDEX sqlite_autoindex_derived_1 (kind=? AND sha256=?)
+- `DELETE FROM derived WHERE kind=?`
+  - plan: SEARCH derived USING INDEX sqlite_autoindex_derived_1 (kind=?)
+- `DELETE FROM file_flags WHERE flag_id=?`
+  - plan: SEARCH file_flags USING INDEX file_flags_flag (flag_id=?)
+- `DELETE FROM file_flags WHERE sha256=? AND flag_id=?`
+  - plan: SEARCH file_flags USING INDEX sqlite_autoindex_file_flags_1 (sha256=? AND flag_id=?)
+- `DELETE FROM flags WHERE id=?`
+  - plan: SEARCH flags USING INTEGER PRIMARY KEY (rowid=?)
+- `DELETE FROM kept_ungraded WHERE sha256=?`
+  - plan: SEARCH kept_ungraded USING INDEX sqlite_autoindex_kept_ungraded_1 (sha256=?)
+- `DELETE FROM masks WHERE sha256=?`
+  - plan: SEARCH masks USING INDEX sqlite_autoindex_masks_1 (sha256=?)
+- `DELETE FROM meta WHERE key=?`
+  - plan: SEARCH meta USING INDEX sqlite_autoindex_meta_1 (key=?)
+- `DELETE FROM undo_batches WHERE batch_id=?`
+  - plan: SEARCH undo_batches USING INTEGER PRIMARY KEY (rowid=?)
+- `DELETE FROM undo_items WHERE batch_id=?`
+  - plan: SEARCH undo_items USING INDEX sqlite_autoindex_undo_items_1 (batch_id=?)
+- `INSERT INTO audit (at, who, action, sha256, detail) VALUES (?+)`
+- `INSERT INTO categories (code, name, color, locked, position) VALUES (?+)`
+- `INSERT INTO categories (code, name, color, locked, position, key) VALUES (?+)`
+- `INSERT INTO decisions (sha256, category, categorized_at, categorized_by, updated_at) VALUES (?+) ON CONFLICT(sha256) DO UPDATE SET category=excluded.category, categorized_at=excluded.categorized_at, categorized_by=excluded.categorized_by, updated_at=excluded.updated_at`
+- `INSERT INTO decisions (sha256, category, note, categorized_at, categorized_by, updated_at) VALUES (?+) ON CONFLICT(sha256) DO UPDATE SET category=excluded.category, categorized_at=excluded.categorized_at, categorized_by=excluded.categorized_by, updated_at=excluded.updated_at`
+- `INSERT INTO decisions (sha256, category, note, updated_at) VALUES (?+) ON CONFLICT(sha256) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at`
+- `INSERT INTO decisions (sha256, category, note, updated_at) VALUES (?+) ON CONFLICT(sha256) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at WHERE decisions.note=?`
+- `INSERT INTO masks (sha256, regions, updated_at) VALUES (?+) ON CONFLICT(sha256) DO UPDATE SET regions=excluded.regions, updated_at=excluded.updated_at`
+- `INSERT INTO meta (key, value) VALUES (?+)`
+- `INSERT INTO meta (key, value) VALUES (?+) ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+- `INSERT INTO undo_batches (at, action, detail, files) VALUES (?+)`
+- `INSERT OR IGNORE INTO file_flags (sha256, flag_id, added_at) VALUES (?+)`
+- `INSERT OR IGNORE INTO flags (name, color, key) VALUES (?+)`
+- `INSERT OR IGNORE INTO meta (key, value) VALUES (?+)`
+- `INSERT OR REPLACE INTO derived (kind, sha256, value, at) VALUES (?+)`
+- `INSERT OR REPLACE INTO kept_ungraded (sha256, at) VALUES (?+)`
+- `INSERT OR REPLACE INTO meta (key, value) VALUES (?+)`
+- `INSERT OR REPLACE INTO undo_items (batch_id, sha256, had_row, category, categorized_by, categorized_at, note) VALUES (?+)`
+- `PRAGMA data_version`
+- `PRAGMA journal_mode`
+- `PRAGMA journal_mode=DELETE`
+- `PRAGMA journal_mode=WAL`
+- `PRAGMA table_info(categories)`
+- `PRAGMA table_info(flags)`
+- `PRAGMA table_info(undo_items)`
+- `SELECT ? FROM categories WHERE code=?`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT ? FROM meta WHERE key=?`
+  - plan: SEARCH meta USING COVERING INDEX sqlite_autoindex_meta_1 (key=?)
+- `SELECT COUNT(*) AS n FROM decisions WHERE category IN (?+)`
+  - plan: SEARCH decisions USING COVERING INDEX decisions_category (category=?)
+- `SELECT COUNT(*) FROM decisions WHERE category != ?`
+  - plan: SCAN decisions USING COVERING INDEX decisions_category
+- `SELECT COUNT(DISTINCT i.sha256) FROM undo_items i JOIN undo_batches b ON b.batch_id = i.batch_id WHERE i.batch_id > ? AND b.undone = ? AND i.sha256 IN (SELECT sha256 FROM undo_items WHERE batch_id=?)`
+  - plan: USE TEMP B-TREE FOR count(DISTINCT); SEARCH i USING COVERING INDEX sqlite_autoindex_undo_items_1 (batch_id>?); LIST SUBQUERY 1; SEARCH undo_items USING COVERING INDEX sqlite_autoindex_undo_items_1 (batch_id=?); CREATE BLOOM FILTER; SEARCH b USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT MAX(code) AS top FROM categories`
+  - plan: SEARCH categories
+- `SELECT at, who, action, sha256, detail FROM audit ORDER BY id DESC LIMIT ?` **SCAN audit**
+  - plan: SCAN audit
+- `SELECT b.batch_id FROM undo_batches b WHERE b.undone=? AND b.detail=? AND b.at<=? AND (SELECT COUNT(*) FROM undo_items i WHERE i.batch_id=b.batch_id)=?`
+  - plan: SCAN b; CORRELATED SCALAR SUBQUERY 1; SEARCH i USING COVERING INDEX sqlite_autoindex_undo_items_1 (batch_id=?)
+- `SELECT batch_id FROM undo_batches WHERE (action = ? OR detail LIKE ?) ORDER BY batch_id DESC LIMIT ? OFFSET ?`
+  - plan: SCAN undo_batches
+- `SELECT batch_id FROM undo_batches WHERE NOT (action = ? OR detail LIKE ?) ORDER BY batch_id DESC LIMIT ? OFFSET ?`
+  - plan: SCAN undo_batches
+- `SELECT batch_id, at, action, detail, files FROM undo_batches WHERE batch_id=? AND undone=?`
+  - plan: SEARCH undo_batches USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT batch_id, at, action, detail, files FROM undo_batches WHERE undone=? AND action <> ? AND detail NOT LIKE ? ORDER BY batch_id DESC LIMIT ?`
+  - plan: SCAN undo_batches
+- `SELECT category FROM decisions WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT category FROM undo_items WHERE batch_id=? AND had_row=? AND category IS NOT NULL`
+  - plan: SEARCH undo_items USING INDEX sqlite_autoindex_undo_items_1 (batch_id=?)
+- `SELECT category, COUNT(*) AS n FROM decisions GROUP BY category`
+  - plan: SCAN decisions USING COVERING INDEX decisions_category
+- `SELECT category, categorized_by, categorized_at FROM decisions WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT category, note, categorized_at, categorized_by FROM decisions WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT code FROM categories`
+  - plan: SCAN categories
+- `SELECT code, name, color, locked, key FROM categories ORDER BY position, code`
+  - plan: SCAN categories; USE TEMP B-TREE FOR ORDER BY
+- `SELECT detail FROM undo_batches WHERE detail LIKE ?`
+  - plan: SCAN undo_batches
+- `SELECT flag_id FROM file_flags WHERE sha256=?`
+  - plan: SEARCH file_flags USING COVERING INDEX sqlite_autoindex_file_flags_1 (sha256=?)
+- `SELECT id FROM flags WHERE name=?`
+  - plan: SEARCH flags USING COVERING INDEX sqlite_autoindex_flags_1 (name=?)
+- `SELECT id, at, who, action, sha256, detail FROM audit WHERE (action=? AND sha256 != ?) OR action IN (?+) ORDER BY id` **SCAN audit**
+  - plan: SCAN audit
+- `SELECT id, at, who, action, sha256, detail FROM audit WHERE id < ? ORDER BY id`
+  - plan: SEARCH audit USING INTEGER PRIMARY KEY (rowid<?)
+- `SELECT id, name, color, key FROM flags`
+  - plan: SCAN flags
+- `SELECT key, value FROM meta`
+  - plan: SCAN meta
+- `SELECT locked FROM categories WHERE code=?`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT note FROM decisions WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT regions FROM masks WHERE sha256=?`
+  - plan: SEARCH masks USING INDEX sqlite_autoindex_masks_1 (sha256=?)
+- `SELECT sha256 FROM decisions WHERE category=?`
+  - plan: SEARCH decisions USING INDEX decisions_category (category=?)
+- `SELECT sha256 FROM kept_ungraded WHERE sha256 IN (?)`
+  - plan: SEARCH kept_ungraded USING COVERING INDEX sqlite_autoindex_kept_ungraded_1 (sha256=?)
+- `SELECT sha256 FROM kept_ungraded WHERE sha256 IN (?+)`
+  - plan: SEARCH kept_ungraded USING COVERING INDEX sqlite_autoindex_kept_ungraded_1 (sha256=?)
+- `SELECT sha256, category, categorized_by FROM decisions` **SCAN decisions**
+  - plan: SCAN decisions
+- `SELECT sha256, category, categorized_by, categorized_at, note FROM decisions WHERE sha256 IN (?)`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT sha256, category, categorized_by, categorized_at, note FROM decisions WHERE sha256 IN (?+)`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `SELECT sha256, category, note, categorized_by FROM decisions` **SCAN decisions**
+  - plan: SCAN decisions
+- `SELECT sha256, flag_id FROM file_flags`
+  - plan: SCAN file_flags USING COVERING INDEX sqlite_autoindex_file_flags_1
+- `SELECT sha256, had_row, category, categorized_by, categorized_at FROM undo_items WHERE batch_id=?`
+  - plan: SEARCH undo_items USING INDEX sqlite_autoindex_undo_items_1 (batch_id=?)
+- `SELECT sha256, had_row, category, categorized_by, categorized_at, note FROM undo_items WHERE batch_id=?`
+  - plan: SEARCH undo_items USING INDEX sqlite_autoindex_undo_items_1 (batch_id=?)
+- `SELECT sha256, value FROM derived WHERE rowid IN (SELECT rowid FROM derived WHERE kind=?) ORDER BY rowid`
+  - plan: SEARCH derived USING INTEGER PRIMARY KEY (rowid=?); LIST SUBQUERY 1; SEARCH derived USING COVERING INDEX sqlite_autoindex_derived_1 (kind=?)
+- `SELECT value FROM meta WHERE key=?`
+  - plan: SEARCH meta USING INDEX sqlite_autoindex_meta_1 (key=?)
+- `UPDATE categories SET name=? WHERE code=?`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE categories SET name=?, color=?, key=?, locked=?, position=? WHERE code=? AND locked!=?`
+  - plan: SEARCH categories USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE decisions SET category = CASE category WHEN ? THEN ? -- was Uncategorized, now ? WHEN ? THEN ? -- was Non-pertinent, now ? ELSE category -- ?-? mean the same in both schemes END, updated_at = ? WHERE category IN (?+)`
+  - plan: SEARCH decisions USING INDEX decisions_category (category=?)
+- `UPDATE decisions SET category=?, categorized_at=NULL, categorized_by=NULL, updated_at=? WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `UPDATE decisions SET category=?, updated_at=? WHERE category=?`
+  - plan: SEARCH decisions USING INDEX decisions_category (category=?)
+- `UPDATE decisions SET category=?, updated_at=? WHERE sha256=?`
+  - plan: SEARCH decisions USING INDEX sqlite_autoindex_decisions_1 (sha256=?)
+- `UPDATE meta SET value=? WHERE key=?`
+  - plan: SEARCH meta USING INDEX sqlite_autoindex_meta_1 (key=?)
+- `UPDATE undo_batches SET undone=? WHERE batch_id=?`
+  - plan: SEARCH undo_batches USING INTEGER PRIMARY KEY (rowid=?)
+- `WITH RECURSIVE k(kind) AS ( SELECT MIN(kind) FROM derived UNION ALL SELECT (SELECT MIN(kind) FROM derived WHERE kind > k.kind) FROM k WHERE k.kind IS NOT NULL) SELECT kind FROM k WHERE kind IS NOT NULL`
+  - plan: CO-ROUTINE k; SETUP; SEARCH derived USING COVERING INDEX sqlite_autoindex_derived_1; RECURSIVE STEP; SCAN k; CORRELATED SCALAR SUBQUERY 2; SEARCH derived USING COVERING INDEX sqlite_autoindex_derived_1 (kind>?); SCAN k
+
+## case list (17)
+
+- `(a script of statements)`
+- `COMMIT`
+- `DELETE FROM cases WHERE out_dir=?`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `INSERT INTO cases (out_dir, case_number, evidence, examiner, source, created_at, note) VALUES (?+)`
+- `PRAGMA journal_mode`
+- `PRAGMA journal_mode=DELETE`
+- `PRAGMA journal_mode=WAL`
+- `PRAGMA table_info(cases)`
+- `PRAGMA wal_checkpoint(TRUNCATE)`
+- `SELECT out_dir FROM cases WHERE out_dir=?`
+  - plan: SEARCH cases USING COVERING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `SELECT out_dir, case_number, evidence, examiner, source, created_at, last_opened, fingerprint, files, images, videos, categorized, note FROM cases ORDER BY CASE WHEN last_opened = ? THEN created_at ELSE last_opened END DESC`
+  - plan: SCAN cases; USE TEMP B-TREE FOR ORDER BY
+- `SELECT out_dir, case_number, evidence, examiner, source, created_at, last_opened, fingerprint, files, images, videos, categorized, note FROM cases WHERE out_dir=?`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `SELECT out_dir, case_number, files FROM cases ORDER BY CASE WHEN last_opened=? THEN created_at ELSE last_opened END DESC LIMIT ?`
+  - plan: SCAN cases; USE TEMP B-TREE FOR ORDER BY
+- `UPDATE cases SET case_number = CASE WHEN ?1 != ? THEN ?1 ELSE case_number END, evidence = CASE WHEN ?2 != ? THEN ?2 ELSE evidence END, examiner = CASE WHEN ?3 != ? THEN ?3 ELSE examiner END, source = CASE WHEN ?4 != ? THEN ?4 ELSE source END, note = CASE WHEN ?5 != ? THEN ?5 ELSE note END WHERE out_dir = ?6`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `UPDATE cases SET files=?, images=?, videos=?, categorized=?, fingerprint = CASE WHEN ? != ? THEN ? ELSE fingerprint END, source = CASE WHEN source = ? THEN ? ELSE source END WHERE out_dir=?`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `UPDATE cases SET last_opened=? WHERE out_dir=?`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+- `UPDATE cases SET out_dir=? WHERE out_dir=?`
+  - plan: SEARCH cases USING INDEX sqlite_autoindex_cases_1 (out_dir=?)
+
+## evidence (10)
+
+Not FME's own file: read-only, and no index can be added to it.
+
+- `PRAGMA table_info("ExoPlayerCacheIndex1f2e3d4c5b6a7988")`
+- `PRAGMA table_info("ExoPlayerCacheIndexabc")`
+- `PRAGMA table_info("ExoPlayerCacheIndexfedcba9876543211")`
+- `SELECT Id FROM "SystemIndex_1_PropertyStore_Metadata" WHERE Name = ?`
+  - plan: SCAN SystemIndex_1_PropertyStore_Metadata
+- `SELECT WorkId, ColumnId, Value FROM "SystemIndex_1_PropertyStore" WHERE ColumnId IN (?+)`
+  - plan: SCAN SystemIndex_1_PropertyStore
+- `SELECT id, key FROM "ExoPlayerCacheIndex1f2e3d4c5b6a7988"`
+  - plan: SCAN ExoPlayerCacheIndex1f2e3d4c5b6a7988
+- `SELECT id, key FROM "ExoPlayerCacheIndexabc"`
+  - plan: SCAN ExoPlayerCacheIndexabc
+- `SELECT id, key FROM "ExoPlayerCacheIndexfedcba9876543211"`
+  - plan: SCAN ExoPlayerCacheIndexfedcba9876543211
+- `SELECT name FROM sqlite_master WHERE type=? AND name LIKE ?`
+  - plan: SCAN sqlite_master
+- `SELECT name FROM sqlite_master WHERE type=? AND name LIKE ? AND name NOT LIKE ? LIMIT ?`
+  - plan: SCAN sqlite_master
+
+## gallery index (43)
+
+- `ATTACH DATABASE ? AS c`
+- `BEGIN`
+- `COMMIT`
+- `CREATE INDEX IF NOT EXISTS i_sort_captured ON files (captured)`
+- `CREATE INDEX IF NOT EXISTS i_sort_modified ON files (mtime)`
+- `CREATE INDEX IF NOT EXISTS i_sort_name ON files (rel_path COLLATE NOCASE)`
+- `CREATE INDEX IF NOT EXISTS i_sort_size ON files (size)`
+- `CREATE INDEX IF NOT EXISTS i_sort_type ON files (ext)`
+- `CREATE INDEX i_deleted ON files (deleted)`
+- `CREATE INDEX i_kind ON files (kind)`
+- `CREATE INDEX i_sha256 ON files (sha256)`
+- `CREATE TABLE files (seq INTEGER PRIMARY KEY, rel_path TEXT, kind TEXT, ext TEXT, size INTEGER, deleted INTEGER, sha256 TEXT, source_path TEXT, mtime TEXT, captured TEXT, container INTEGER)`
+- `DELETE FROM files`
+- `EXPLAIN QUERY PLAN SELECT seq FROM files ORDER BY captured ASC, seq ASC LIMIT ? OFFSET ?`
+- `EXPLAIN QUERY PLAN SELECT seq FROM files ORDER BY ext ASC, seq ASC LIMIT ? OFFSET ?`
+- `EXPLAIN QUERY PLAN SELECT seq FROM files ORDER BY mtime ASC, seq ASC LIMIT ? OFFSET ?`
+- `EXPLAIN QUERY PLAN SELECT seq FROM files ORDER BY rel_path COLLATE NOCASE ASC, seq ASC LIMIT ? OFFSET ?`
+- `EXPLAIN QUERY PLAN SELECT seq FROM files ORDER BY size ASC, seq ASC LIMIT ? OFFSET ?`
+- `INSERT INTO files (seq, rel_path, kind, ext, size, deleted, sha256, source_path, mtime, captured, container) VALUES (?+)`
+- `PRAGMA c.data_version`
+- `SELECT ? FROM c.decisions LIMIT ?`
+  - plan: SCAN c.decisions USING COVERING INDEX decisions_category
+- `SELECT COUNT(*) FROM (SELECT *, ? AS grade FROM files)`
+  - plan: SCAN files USING COVERING INDEX i_deleted
+- `SELECT COUNT(*) FROM (SELECT *, ? AS grade FROM files) WHERE kind = ? AND deleted = ?`
+  - plan: SEARCH files USING INDEX i_deleted (deleted=?)
+- `SELECT COUNT(*) FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256)`
+  - plan: SCAN f USING COVERING INDEX i_sha256; SEARCH d USING COVERING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE (rel_path LIKE ? ESCAPE ? OR source_path LIKE ? ESCAPE ?)`
+  - plan: SCAN f; SEARCH d USING COVERING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE grade = ?`
+  - plan: SCAN f USING COVERING INDEX i_sha256; SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE kind = ? AND deleted = ? AND grade = ?`
+  - plan: SEARCH f USING INDEX i_deleted (deleted=?); SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT COUNT(*) FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE kind = ? AND grade = ?`
+  - plan: SEARCH f USING INDEX i_kind (kind=?); SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT name FROM sqlite_master WHERE type=? AND name LIKE ?`
+  - plan: SCAN sqlite_master
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY captured ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN files USING COVERING INDEX i_sort_captured
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY ext ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN files USING COVERING INDEX i_sort_type
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY mtime ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN files USING COVERING INDEX i_sort_modified
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY rel_path COLLATE NOCASE ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN files USING COVERING INDEX i_sort_name
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?` **SCAN files**
+  - plan: SCAN files
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) ORDER BY size ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN files USING COVERING INDEX i_sort_size
+- `SELECT seq FROM (SELECT *, ? AS grade FROM files) WHERE kind = ? AND deleted = ? ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SEARCH files USING INDEX i_deleted (deleted=?)
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN f
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) ORDER BY size DESC, seq DESC LIMIT ? OFFSET ?`
+  - plan: SCAN f USING INDEX i_sort_size
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE (rel_path LIKE ? ESCAPE ? OR source_path LIKE ? ESCAPE ?) ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN f
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE grade = ? ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SCAN f; SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE kind = ? AND deleted = ? AND grade = ? ORDER BY seq ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SEARCH f USING INDEX i_deleted (deleted=?); SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN
+- `SELECT seq FROM (SELECT f.*, COALESCE(d.category, ?) AS grade FROM files f LEFT JOIN c.decisions d ON d.sha256 = f.sha256) WHERE kind = ? AND grade = ? ORDER BY rel_path COLLATE NOCASE ASC, seq ASC LIMIT ? OFFSET ?`
+  - plan: SEARCH f USING INDEX i_kind (kind=?); SEARCH d USING INDEX sqlite_autoindex_decisions_1 (sha256=?) LEFT-JOIN; USE TEMP B-TREE FOR ORDER BY
+- `SELECT value FROM c.meta WHERE key=?`
+  - plan: SEARCH c.meta USING INDEX sqlite_autoindex_meta_1 (key=?)
+
+## hash server (16)
+
+- `(a script of statements)`
+- `COMMIT`
+- `INSERT INTO access (at, who, action, detail, address) VALUES (?+)`
+- `INSERT INTO users (name, role, token_hash, created_at) VALUES (?+)`
+- `PRAGMA busy_timeout=?`
+- `PRAGMA journal_mode=WAL`
+- `SELECT ? FROM users WHERE name=?`
+  - plan: SEARCH users USING COVERING INDEX sqlite_autoindex_users_1 (name=?)
+- `SELECT at, who, action, detail, address FROM access ORDER BY at DESC LIMIT ?`
+  - plan: SCAN access USING INDEX access_at
+- `SELECT name, role, created_at, disabled FROM users ORDER BY name`
+  - plan: SCAN users USING INDEX sqlite_autoindex_users_1
+- `SELECT name, role, disabled FROM users WHERE token_hash=?`
+  - plan: SEARCH users USING INDEX users_token (token_hash=?)
+- `SELECT who, action, COUNT(*) AS n, MAX(at) AS last FROM access GROUP BY who, action`
+  - plan: SCAN access USING COVERING INDEX access_who
+- `SELECT who, action, detail, at FROM access ORDER BY at`
+  - plan: SCAN access USING INDEX access_at
+- `SELECT who, detail FROM access WHERE action=?`
+  - plan: SEARCH access USING INDEX access_action (action=?)
+- `SELECT who, detail, at FROM access WHERE detail LIKE ?` **SCAN access**
+  - plan: SCAN access
+- `UPDATE users SET disabled=? WHERE name=?`
+  - plan: SEARCH users USING INDEX sqlite_autoindex_users_1 (name=?)
+- `UPDATE users SET role=?, token_hash=?, disabled=? WHERE name=?`
+  - plan: SEARCH users USING INDEX sqlite_autoindex_users_1 (name=?)
+
+## hash store (57)
+
+- `(a script of statements)`
+- `ALTER TABLE sources ADD COLUMN categories TEXT`
+- `ALTER TABLE sources ADD COLUMN owner TEXT`
+- `BEGIN IMMEDIATE`
+- `COMMIT`
+- `DELETE FROM hashes WHERE source_id=?`
+  - plan: SEARCH hashes USING INDEX hashes_source (source_id=?)
+- `DELETE FROM sources WHERE id=?`
+  - plan: SEARCH sources USING INTEGER PRIMARY KEY (rowid=?)
+- `INSERT INTO grade_changes (at, source, digest, old_category, old_label, new_category, new_label, by) VALUES (:at,:source,:digest,:old_category,:old_label,:new_category,:new_label,:by)`
+- `INSERT INTO sources (name, kind, path, added_at) VALUES (?+)`
+- `INSERT INTO sources (name, kind, path, added_at, note) VALUES (?+)`
+- `INSERT INTO sources (name, kind, path, added_at, note, owner) VALUES (?+)`
+- `INSERT INTO store_meta(key, value) VALUES(?+) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+- `INSERT OR IGNORE INTO hashes (digest, algo, source_id, category, note, meta) VALUES (?+)`
+- `PRAGMA busy_timeout`
+- `PRAGMA busy_timeout=?`
+- `PRAGMA journal_mode`
+- `PRAGMA journal_mode=DELETE`
+- `PRAGMA journal_mode=WAL`
+- `PRAGMA synchronous`
+- `PRAGMA synchronous=FULL`
+- `PRAGMA synchronous=NORMAL`
+- `PRAGMA table_info(hashes)`
+- `PRAGMA table_info(sources)`
+- `PRAGMA wal_autocheckpoint=?`
+- `PRAGMA wal_checkpoint(TRUNCATE)`
+- `SELECT ?`
+  - plan: SCAN CONSTANT ROW
+- `SELECT COUNT(*) AS n FROM hashes`
+  - plan: SCAN hashes USING COVERING INDEX hashes_source
+- `SELECT COUNT(*) AS n FROM hashes WHERE source_id=?`
+  - plan: SEARCH hashes USING COVERING INDEX hashes_source (source_id=?)
+- `SELECT COUNT(*) FROM hashes`
+  - plan: SCAN hashes USING COVERING INDEX hashes_source
+- `SELECT COUNT(*) FROM sources WHERE kind NOT IN (?+)`
+  - plan: SCAN sources
+- `SELECT algo, COUNT(*) AS n FROM hashes GROUP BY algo` **SCAN hashes**
+  - plan: SCAN hashes; USE TEMP B-TREE FOR GROUP BY
+- `SELECT at, source, digest, old_category, old_label, new_category, new_label, by FROM grade_changes ORDER BY rowid DESC LIMIT ?` **SCAN grade_changes**
+  - plan: SCAN grade_changes
+- `SELECT category, COUNT(*) AS n FROM hashes WHERE source_id=? GROUP BY category`
+  - plan: SEARCH hashes USING INDEX hashes_source (source_id=?); USE TEMP B-TREE FOR GROUP BY
+- `SELECT category, note FROM hashes WHERE digest=? AND source_id=? AND (category IS NOT ? OR note IS NOT ?)`
+  - plan: SEARCH hashes USING PRIMARY KEY (digest=? AND source_id=?)
+- `SELECT h.digest, h.algo, h.category, h.note, h.meta, s.name AS source, s.kind FROM hashes h JOIN sources s ON s.id = h.source_id WHERE h.digest IN (?)`
+  - plan: SEARCH h USING PRIMARY KEY (digest=?); SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT h.digest, h.algo, h.category, h.note, h.meta, s.name AS source, s.kind FROM hashes h JOIN sources s ON s.id = h.source_id WHERE h.digest IN (?+)`
+  - plan: SEARCH h USING PRIMARY KEY (digest=?); SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+- `SELECT id FROM sources`
+  - plan: SCAN sources USING COVERING INDEX sqlite_autoindex_sources_1
+- `SELECT id FROM sources WHERE name=?`
+  - plan: SEARCH sources USING COVERING INDEX sqlite_autoindex_sources_1 (name=?)
+- `SELECT id, kind, categories FROM sources WHERE name=?`
+  - plan: SEARCH sources USING INDEX sqlite_autoindex_sources_1 (name=?)
+- `SELECT id, kind, owner FROM sources WHERE name=?`
+  - plan: SEARCH sources USING INDEX sqlite_autoindex_sources_1 (name=?)
+- `SELECT id, name FROM sources`
+  - plan: SCAN sources USING COVERING INDEX sqlite_autoindex_sources_1
+- `SELECT id, name, kind, path, added_at, note, hash_count, owner FROM sources ORDER BY name`
+  - plan: SCAN sources USING INDEX sqlite_autoindex_sources_1
+- `SELECT id, note FROM sources WHERE kind=? AND owner IS NULL`
+  - plan: SCAN sources
+- `SELECT kind, categories FROM sources WHERE name=?`
+  - plan: SEARCH sources USING INDEX sqlite_autoindex_sources_1 (name=?)
+- `SELECT name FROM sqlite_master WHERE type=?`
+  - plan: SCAN sqlite_master
+- `SELECT s.name, COUNT(h.digest) AS n FROM sources s LEFT JOIN hashes h ON h.source_id = s.id GROUP BY s.id`
+  - plan: SCAN s; SEARCH h USING COVERING INDEX hashes_source (source_id=?) LEFT-JOIN
+- `SELECT s.name, s.kind, s.added_at, COUNT(h.digest) AS hashes FROM sources s LEFT JOIN hashes h ON h.source_id = s.id GROUP BY s.id ORDER BY s.name`
+  - plan: SCAN s; SEARCH h USING COVERING INDEX hashes_source (source_id=?) LEFT-JOIN; USE TEMP B-TREE FOR ORDER BY
+- `SELECT value FROM store_meta WHERE key = ?`
+  - plan: SEARCH store_meta USING INDEX sqlite_autoindex_store_meta_1 (key=?)
+- `UPDATE hashes SET category=?, note=? WHERE digest=? AND source_id=?`
+  - plan: SEARCH hashes USING PRIMARY KEY (digest=? AND source_id=?)
+- `UPDATE hashes SET category=?, note=?, meta=? WHERE digest=? AND source_id=? AND ? IS NOT NULL AND (category IS NULL OR (category = ? AND ? <> ?) OR (? <> ? AND category <> ? AND ? < category))`
+  - plan: SEARCH hashes USING PRIMARY KEY (digest=? AND source_id=?)
+- `UPDATE hashes SET meta=? WHERE digest=? AND source_id=? AND meta<>?`
+  - plan: SEARCH hashes USING PRIMARY KEY (digest=? AND source_id=?)
+- `UPDATE sources SET categories=? WHERE id=?`
+  - plan: SEARCH sources USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE sources SET categories=NULL WHERE name=?`
+  - plan: SEARCH sources USING INDEX sqlite_autoindex_sources_1 (name=?)
+- `UPDATE sources SET hash_count = MAX(?, COALESCE(hash_count, ?) + ?) WHERE id = ?`
+  - plan: SEARCH sources USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE sources SET hash_count=? WHERE id=?`
+  - plan: SEARCH sources USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE sources SET owner=? WHERE id=?`
+  - plan: SEARCH sources USING INTEGER PRIMARY KEY (rowid=?)
+- `UPDATE store_meta SET value = CAST(MAX(?, CAST(value AS INTEGER) + ?) AS TEXT) WHERE key = ? AND value GLOB ?`
+  - plan: SEARCH store_meta USING INDEX sqlite_autoindex_store_meta_1 (key=?)
+
+## manifest (18)
+
+- `(a script of statements)`
+- `BEGIN IMMEDIATE`
+- `COMMIT`
+- `DELETE FROM duplicates`
+- `DELETE FROM files`
+- `DELETE FROM files WHERE out_path=?`
+  - plan: SEARCH files USING INDEX sqlite_autoindex_files_1 (out_path=?)
+- `INSERT INTO duplicates (sha256, record) VALUES (?+)`
+- `INSERT INTO files (out_path, sha256, record) VALUES (?+) ON CONFLICT(out_path) DO UPDATE SET sha256=excluded.sha256, record=excluded.record`
+- `INSERT INTO meta VALUES (?+)`
+- `INSERT INTO meta VALUES (?+) ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+- `PRAGMA busy_timeout=?`
+- `PRAGMA journal_mode=WAL`
+- `PRAGMA synchronous=FULL`
+- `PRAGMA wal_checkpoint(TRUNCATE)`
+- `SELECT record FROM duplicates ORDER BY seq` **SCAN duplicates**
+  - plan: SCAN duplicates
+- `SELECT record FROM files ORDER BY seq` **SCAN files**
+  - plan: SCAN files
+- `SELECT seq, record FROM files WHERE seq > ? ORDER BY seq`
+  - plan: SEARCH files USING INTEGER PRIMARY KEY (rowid>?)
+- `SELECT value FROM meta WHERE key=?`
+  - plan: SEARCH meta USING INDEX sqlite_autoindex_meta_1 (key=?)
+
+## map file (2)
+
+Not FME's own file: read-only, and no index can be added to it.
+
+- `SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles`
+  - plan: SCAN tiles
+- `SELECT name, value FROM metadata`
+  - plan: SCAN metadata
+
+## program state (1)
+
+- `SELECT name FROM sqlite_master WHERE type=?`
+  - plan: SCAN sqlite_master
+
+## stash (11)
+
+- `(a script of statements)`
+- `ALTER TABLE stash ADD COLUMN region TEXT`
+- `COMMIT`
+- `DELETE FROM stash WHERE digest IN (?+)`
+  - plan: SEARCH stash USING INDEX idx_stash_digest (digest=?)
+- `INSERT INTO stash (digest, algo, category, label, added_at, note, region) VALUES (?+) ON CONFLICT(digest, algo) DO UPDATE SET category=excluded.category, label=excluded.label, added_at=excluded.added_at, note=excluded.note, region=excluded.region`
+- `PRAGMA table_info(stash)`
+- `SELECT COUNT(*) AS n FROM stash`
+  - plan: SCAN stash USING COVERING INDEX idx_stash_category
+- `SELECT category, COUNT(*) AS n FROM stash GROUP BY category`
+  - plan: SCAN stash USING COVERING INDEX idx_stash_category
+- `SELECT digest, category, label, added_at, region FROM stash WHERE digest IN (?)`
+  - plan: SEARCH stash USING INDEX idx_stash_digest (digest=?)
+- `SELECT digest, category, label, added_at, region FROM stash WHERE digest IN (?+)`
+  - plan: SEARCH stash USING INDEX idx_stash_digest (digest=?)
+- `UPDATE stash SET region=NULL` **SCAN stash**
+  - plan: SCAN stash
+

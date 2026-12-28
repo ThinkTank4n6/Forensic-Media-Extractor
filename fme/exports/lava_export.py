@@ -41,6 +41,7 @@ import mimetypes
 import os
 import shutil
 import sqlite3
+from fme import sqlwatch
 import sys
 import time
 from fme.sqlite_uri import ro_uri
@@ -266,7 +267,7 @@ def export(manifest_path: str, out_dir: str, *, case_number: str = "",
     if os.path.exists(db_path):
         os.remove(db_path)
 
-    con = sqlite3.connect(db_path)
+    con = sqlwatch.named("LAVA export", db_path)
     _create_lava_tables(con)
 
     used, counts, staged, missing = {}, {}, 0, 0
@@ -704,7 +705,7 @@ def validate(out_dir: str) -> dict:
         result["problems"].append(
             f"lava_db_name names {db_name}, which is not in this folder")
 
-    con = sqlite3.connect(ro_uri(db_path), uri=True)
+    con = sqlwatch.named("LAVA export", ro_uri(db_path), uri=True)
     tables = {r[0] for r in con.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}
     for needed in ("_lava_media_items", "_lava_media_references",

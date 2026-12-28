@@ -110,6 +110,35 @@ at all.
 - **A case that will not open** names the step it is on, and after a
   minute on one step the console lists what every part of the program is
   doing. Copy diagnostics then has it.
+- **Help → Database activity** lists every statement the program has run
+  against a database since it started -- the case, the case list, the
+  hash store, the manifest, and databases read from evidence -- with how
+  often it ran, the time it used, its share of all the time spent in
+  SQLite, its average and worst run, and the rows it returned. A run
+  longer than the threshold (250 ms unless you set another; the box at
+  the top, remembered on this machine) is **slow**: it is counted, listed
+  under "Slow runs", printed in the console as `[slow query]`, and written
+  to `logs/slow_queries.log` in the program's settings folder (run from
+  source: the working folder; the view names the file). The first
+  time a statement is slow, SQLite is asked how it answers it, and the
+  answer is shown as its plan: **SCAN** of a table that grows with the
+  evidence is what a missing index looks like. Statements are shown with
+  their values taken out, so the list holds no file name, hash or case
+  number and can be copied (**Copy**) into a message as it is. **Start
+  counting again** clears it, which is the way to measure one action:
+  clear, do the slow thing, look.
+
+### What a browser is allowed to keep
+
+Nothing made from a case -- a thumbnail, a video frame, a list of file
+names -- is written to the browser's own cache (v2026.12.351). Before,
+thumbnails and frames were kept there for a day or longer: a folder in
+your Windows account that outlives the case. The case folder keeps every
+rendering already, so nothing is slower to notice. What an earlier
+release left in a browser's cache stays until you clear it (Chrome or
+Edge: Clear browsing data → Cached images and files). `docs/SECURITY.md`
+has the rest: the headers every reply carries, and the three scans that
+run on GitHub.
 
 ### Screening, and the NudeNet add-on
 

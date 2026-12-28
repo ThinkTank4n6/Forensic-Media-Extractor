@@ -858,6 +858,41 @@ desk where a case should never open in view of the room.">
   </div>
 </div>
 
+<div class="modal-overlay" id="db-modal">
+  <div class="modal" style="max-width:1180px; width:96vw;">
+    <div class="modal-head"><span>Database activity</span>
+      <button class="secondary" id="db-close" style="padding:3px 9px;">✕</button></div>
+    <div id="db-body" style="padding:12px 16px 16px; overflow:auto; min-height:0;">
+      <p class="hint" style="margin-top:0;">Every statement this program has
+        run against a database since it started: its own files (the case,
+        the case list, the hash store, the manifest) and databases read from
+        evidence. A statement is shown with its values taken out, so nothing
+        here names a file, a hash or a case. <b>Slow</b> counts the runs that
+        took longer than the threshold; the plan is how SQLite answers the
+        statement, asked the first time it is slow &mdash; <b>SCAN</b> of a
+        large table is what a missing index looks like.</p>
+      <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap;">
+        <label for="db-ms" style="margin:0;">Slow is longer than</label>
+        <input id="db-ms" type="number" min="1" max="600000" step="1" style="width:90px;">
+        <span>ms</span>
+        <button class="secondary" id="db-ms-save">Set</button>
+        <span style="flex:1;"></span>
+        <label style="margin:0;"><input type="checkbox" id="db-only-slow"> Only statements that were slow</label>
+        <button class="secondary" id="db-refresh">Refresh</button>
+        <button class="secondary" id="db-copy">Copy</button>
+        <button class="secondary" id="db-reset">Start counting again</button>
+      </div>
+      <div id="db-summary" class="db-cards"></div>
+      <div id="db-bars"></div>
+      <h4 class="db-h">Statements, by time used</h4>
+      <div class="db-scroll"><table class="db-table" id="db-table"></table></div>
+      <h4 class="db-h">Slow runs, newest first</h4>
+      <div class="db-scroll"><table class="db-table" id="db-events"></table></div>
+      <p class="hint" id="db-log"></p>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="settings-modal">
   <div class="modal" style="max-width:620px;">
     <div class="modal-head"><span>Settings</span>

@@ -1,0 +1,5 @@
+# v2026.12.351: OWASP ZAP alerts looked at and set aside, each with its reason (docs/SECURITY.md).
+# rule id	action	why
+10027	IGNORE	(Suspicious Comments: words in license and code comments; the source is public)
+10035	IGNORE	(Strict-Transport-Security: the interface is plain HTTP on this machine only; the hash server sets none on purpose, it would apply to the host on every port)
+10055	IGNORE	(CSP style-src unsafe-inline: the page sets style attributes throughout, which a nonce cannot cover; styles cannot run script. See request_guard.page_policy)

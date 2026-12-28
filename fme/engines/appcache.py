@@ -30,6 +30,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from fme import sqlwatch
 import struct
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -219,7 +220,7 @@ def _read_index_database(path: str, by_table: bool = False):
     per: Dict[str, Dict[str, str]] = {}
     try:
         from fme.sqlite_uri import ro_uri  # lazy: nothing else here imports fme
-        con = sqlite3.connect(ro_uri(path), uri=True)
+        con = sqlwatch.named("evidence", ro_uri(path), uri=True)
     except sqlite3.Error:
         return per if by_table else names
     try:

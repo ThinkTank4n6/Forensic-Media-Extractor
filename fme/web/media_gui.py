@@ -42,6 +42,7 @@ import re
 import os
 import shutil
 import sqlite3
+from fme import sqlwatch
 import contextlib
 import glob
 import subprocess
@@ -194,7 +195,7 @@ def _carry_over(name: str, state_dir: str, app_dir: str) -> str:
     candidates = []
     for path in dict.fromkeys(found):
         try:
-            with contextlib.closing(sqlite3.connect(
+            with contextlib.closing(sqlwatch.named("program state", 
                     sqlite_uri.ro_uri(path), uri=True)) as db:
                 tables = {r[0] for r in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
@@ -211,9 +212,9 @@ def _carry_over(name: str, state_dir: str, app_dir: str) -> str:
     # wrote the same one.
     part = f"{target}.{os.getpid()}.part"
     try:
-        with contextlib.closing(sqlite3.connect(
+        with contextlib.closing(sqlwatch.named("program state", 
                 sqlite_uri.ro_uri(source), uri=True)) as src, \
-                contextlib.closing(sqlite3.connect(part)) as dst:
+                contextlib.closing(sqlwatch.named("program state", part)) as dst:
             src.backup(dst)
         if os.path.exists(target):          # the other copy got there first
             os.remove(part)
@@ -354,7 +355,7 @@ class _QuietRequests(logging.Filter):
     -- still prints.
     """
 
-    NOISY = ("/api/status", "/api/active", "/api/file", "/api/capabilities",
+    NOISY = ("/api/dbwatch", "/api/status", "/api/active", "/api/file", "/api/capabilities",
              "/api/browse", "/api/sources", "/api/title",
              "/api/screening/status")
 
@@ -2987,6 +2988,53 @@ def _lines_asked(value) -> int:
         return 200
 
 
+SLOW_QUERY_LOG = os.path.join(STATE_DIR, "logs", "slow_queries.log")
+
+
+def _start_sqlwatch() -> None:
+    """The slow-statement threshold this machine remembers, and its log file."""
+    from fme import sqlwatch
+    kept = settings.load().get("slow_query_ms")
+    if kept and not os.environ.get("FME_SLOW_QUERY_MS"):
+        try:
+            sqlwatch.set_threshold(kept)
+        except (TypeError, ValueError):
+            pass                         # a hand-edited setting: the default
+    try:
+        os.makedirs(os.path.dirname(SLOW_QUERY_LOG), exist_ok=True)
+        sqlwatch.set_log(SLOW_QUERY_LOG)
+    except OSError:
+        pass                             # the console still has them
+
+
+@app.route("/api/dbwatch")
+def api_dbwatch():
+    """Help → Database activity: every statement run against a SQLite file
+    since the program started, how often, how long, and which were slow."""
+    from fme import sqlwatch
+    return jsonify({"ok": True, **sqlwatch.snapshot()})
+
+
+@app.route("/api/dbwatch/reset", methods=["POST"])
+def api_dbwatch_reset():
+    from fme import sqlwatch
+    sqlwatch.reset()
+    return jsonify({"ok": True, **sqlwatch.snapshot()})
+
+
+@app.route("/api/dbwatch/threshold", methods=["POST"])
+def api_dbwatch_threshold():
+    from fme import sqlwatch
+    data = request.get_json(force=True) or {}
+    try:
+        sqlwatch.set_threshold(data.get("ms"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "The threshold is a number of "
+                        "milliseconds between 1 and 600,000."}), 400
+    settings.save({"slow_query_ms": str(int(round(sqlwatch.threshold() * 1000)))})
+    return jsonify({"ok": True, **sqlwatch.snapshot()})
+
+
 @app.route("/api/title")
 def api_title():
     return jsonify({"ok": True, "title": status_title()})
@@ -4669,6 +4717,11 @@ def serve(flask_app, host: str, port: int, quiet: bool = False) -> None:
         print("about production use. Bound to this machine that is not a")
         print("concern; 'pip install waitress' removes it and loads galleries")
         print("faster.\n")
+        # Its own name, as waitress is given below: which server and which
+        # Python this is, is nobody's business but the console's.
+        from werkzeug.serving import WSGIRequestHandler
+        WSGIRequestHandler.server_version = "Forensic Media Extractor"
+        WSGIRequestHandler.sys_version = ""
         flask_app.run(host=host, port=port, debug=False)
         return
     # A gallery asks for a few hundred thumbnails at once, and some of those
@@ -4723,6 +4776,7 @@ def main() -> None:
     # for Help → Copy diagnostics (v2026.12.349).
     from fme.web import diagnostics
     diagnostics.install()
+    _start_sqlwatch()
 
     DEFAULT_IMAGE_PATH = os.path.abspath(args.image) if args.image else ""
     request_guard.allow(app, args.host)

@@ -41,7 +41,13 @@ check("a request without the key is refused", client.get("/api/health").status_c
 check("so is one with the wrong key",
       client.get("/api/health?key=wrong").status_code == 403)
 first = client.get(f"/?key={key}")
-check("the printed address is answered", first.status_code == 200)
+# v2026.12.351: answered by sending the browser to the same page without
+# the key, so it does not stay in the address bar or the history.
+check("the printed address is answered, and sends the browser on without the key",
+      first.status_code == 303 and first.headers.get("Location") == "/")
+check("the page then opens", client.get("/").status_code == 200)
+check("a wrong key in the address is refused, not sent on",
+      app.test_client().get("/?key=wrong").status_code == 403)
 cookie = first.headers.get("Set-Cookie", "")
 check("and leaves the key as a strict, HttpOnly cookie",
       "fme_key=" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie)
@@ -79,8 +85,14 @@ try:
         except urllib.error.HTTPError as exc:
             refused = exc.code == 403
         check("over the network, a request without the key is refused", refused)
-        with urllib.request.urlopen(url, timeout=10) as answer:
+        # As a browser does: the first reply sets the cookie and sends it
+        # on to the page without the key.
+        import http.cookiejar
+        browser = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        with browser.open(url, timeout=10) as answer:
             check("and the printed address is answered", answer.status == 200)
+            check("at an address without the key", "key=" not in answer.geturl())
 finally:
     server.terminate()
     server.wait(timeout=20)

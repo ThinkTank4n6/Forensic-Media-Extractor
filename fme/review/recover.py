@@ -26,6 +26,7 @@ import datetime as _dt
 import os
 import re
 import sqlite3
+from fme import sqlwatch
 import sys
 from collections import OrderedDict
 
@@ -64,7 +65,7 @@ def events(case_dir: str) -> list:
     actually made.
     """
     path = os.path.join(case_dir, "case.db")
-    con = sqlite3.connect(ro_uri(path), uri=True)
+    con = sqlwatch.named("case", ro_uri(path), uri=True)
     con.row_factory = sqlite3.Row
     try:
         rows = con.execute(
@@ -232,7 +233,7 @@ def _replay(case_dir: str, before_id: int) -> History:
     """The history of every file, replayed up to (not including) a row."""
     path = os.path.join(case_dir, "case.db")
     # Read-only, and only SELECTs, so no transaction is ever held open.
-    con = sqlite3.connect(ro_uri(path), uri=True)
+    con = sqlwatch.named("case", ro_uri(path), uri=True)
     con.row_factory = sqlite3.Row
     try:
         history = History(con)
@@ -371,7 +372,7 @@ def _wrong_folder(where: str) -> str:
                      "needs is the output folder of one case, which holds "
                      "case.db, manifest.json and the recovered media.")
         try:
-            con = sqlite3.connect(ro_uri(registry), uri=True)
+            con = sqlwatch.named("case list", ro_uri(registry), uri=True)
             con.row_factory = sqlite3.Row
             rows = con.execute(
                 "SELECT out_dir, case_number, files FROM cases "

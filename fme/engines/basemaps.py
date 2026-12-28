@@ -42,6 +42,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from fme import sqlwatch
 import struct
 import time
 from pathlib import Path
@@ -129,7 +130,7 @@ def read_pmtiles_header(path: str | Path) -> dict:
 
 def mbtiles_info(path: str | Path) -> dict:
     """The metadata table of a raster MBTiles, with the tile format checked."""
-    conn = sqlite3.connect(ro_uri(path), uri=True)
+    conn = sqlwatch.named("map file", ro_uri(path), uri=True)
     try:
         meta = {r[0]: r[1] for r in conn.execute("SELECT name, value FROM metadata")}
         fmt = str(meta.get("format", "")).lower()
@@ -189,7 +190,7 @@ def inspect(path: str | Path) -> dict:
 def mbtiles_tile(path: str | Path, z: int, x: int, y: int) -> tuple[bytes, str] | None:
     """One raster tile addressed the XYZ way, or None if the file has none there."""
     row = (1 << z) - 1 - y                     # MBTiles stores TMS rows
-    conn = sqlite3.connect(ro_uri(path), uri=True)
+    conn = sqlwatch.named("map file", ro_uri(path), uri=True)
     try:
         got = conn.execute(
             "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?",

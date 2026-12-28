@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from fme import sqlwatch
 import threading
 from typing import Iterable, Optional
 
@@ -82,7 +83,7 @@ class ManifestDB:
             raise ManifestDBError(f"{self.path} does not exist")
         self._lock = threading.RLock()
         try:
-            self._con = sqlite3.connect(self.path, check_same_thread=False,
+            self._con = sqlwatch.named("manifest", self.path, check_same_thread=False,
                                         isolation_level=None)
             # WAL keeps a reader (the live gallery, a report) from blocking
             # the run and the run from blocking it. FULL makes each commit
@@ -220,7 +221,7 @@ def read(outdir: str) -> tuple:
         raise ManifestDBError(f"{path} does not exist")
     try:
         from fme.sqlite_uri import ro_uri  # lazy: nothing else here imports fme
-        con = sqlite3.connect(ro_uri(path), uri=True)
+        con = sqlwatch.named("manifest", ro_uri(path), uri=True)
         try:
             files = [json.loads(t) for (t,) in con.execute(
                 "SELECT record FROM files ORDER BY seq")]

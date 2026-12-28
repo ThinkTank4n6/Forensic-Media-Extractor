@@ -42,6 +42,7 @@ import json
 import os
 import re
 import sqlite3
+from fme import sqlwatch
 import sys
 from dataclasses import dataclass, field
 from typing import Iterator, Optional
@@ -284,7 +285,7 @@ def _is_sqlite(path: str) -> bool:
 
 def _load_nsrl_sqlite(path: str, name: str = "") -> HashSet:
     hashes = {}
-    con = sqlite3.connect(ro_uri(path), uri=True)
+    con = sqlwatch.named("NSRL file", ro_uri(path), uri=True)
     try:
         tables = [r[0] for r in con.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")]

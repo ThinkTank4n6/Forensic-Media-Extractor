@@ -12,4 +12,5 @@ build_info.json
 /media_out/
 /cases.db
 /hash_store.db
+/logs/
 .fme_files_cache.json

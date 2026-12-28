@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from fme import sqlwatch
 import sys
 import threading
 
@@ -37,6 +38,11 @@ if __package__ in (None, ""):  # pragma: no cover - only when run as a script
 from fme.sqlite_uri import ro_uri
 
 __version__ = "1.0.0"
+
+# The columns a case's row is read with, named: what the list and the
+# pages use, and nothing a later release adds for itself (v2026.12.351).
+COLUMNS = ("out_dir, case_number, evidence, examiner, source, created_at, "
+           "last_opened, fingerprint, files, images, videos, categorized, note")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
@@ -128,7 +134,7 @@ class CaseRegistry:
         self.path = os.path.abspath(path)
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         self._lock = threading.Lock()
-        self._con = sqlite3.connect(self.path, check_same_thread=False)
+        self._con = sqlwatch.named("case list", self.path, check_same_thread=False)
         self._con.row_factory = sqlite3.Row
         # As case.db and the hash store: WAL on a network share is how a
         # SQLite file gets "disk I/O error" or quietly corrupted, and a unit
@@ -163,8 +169,8 @@ class CaseRegistry:
         # fingerprint, which reads files) are kept out of the lock so a
         # slow share does not hold up every writer.
         with self._lock:
-            rows = [dict(row) for row in self._con.execute("""
-                SELECT * FROM cases
+            rows = [dict(row) for row in self._con.execute(f"""
+                SELECT {COLUMNS} FROM cases
                 ORDER BY CASE WHEN last_opened = '' THEN created_at
                          ELSE last_opened END DESC""").fetchall()]
         for case in rows:
@@ -193,8 +199,9 @@ class CaseRegistry:
 
     def get(self, out_dir: str) -> dict:
         with self._lock:
-            row = self._con.execute("SELECT * FROM cases WHERE out_dir=?",
-                                    (os.path.abspath(out_dir),)).fetchone()
+            row = self._con.execute(
+                f"SELECT {COLUMNS} FROM cases WHERE out_dir=?",
+                (os.path.abspath(out_dir),)).fetchone()
         return dict(row) if row else {}
 
     # -- writing ---------------------------------------------------------
@@ -245,7 +252,7 @@ class CaseRegistry:
         if os.path.isfile(case_path):
             try:
                 from fme.review import regions
-                con = sqlite3.connect(ro_uri(case_path), uri=True)
+                con = sqlwatch.named("case", ro_uri(case_path), uri=True)
                 try:
                     row = con.execute("SELECT value FROM meta WHERE "
                                       "key='category_region'").fetchone()
@@ -292,7 +299,7 @@ class CaseRegistry:
                              f"a case folder this program wrote.")
         with self._lock:
             existing = self._con.execute(
-                "SELECT * FROM cases WHERE out_dir=?", (old_dir,)).fetchone()
+                f"SELECT {COLUMNS} FROM cases WHERE out_dir=?", (old_dir,)).fetchone()
             if existing is None:
                 self._con.execute(
                     "INSERT OR IGNORE INTO cases (out_dir, created_at) "
@@ -468,7 +475,7 @@ def _details_from(folder: str):
     case_db = os.path.join(folder, "case.db")
     if os.path.isfile(case_db):
         try:
-            con = sqlite3.connect(ro_uri(case_db), uri=True)
+            con = sqlwatch.named("case", ro_uri(case_db), uri=True)
             meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
             con.close()
             details.setdefault("case_number", meta.get("case_number", "") or "")

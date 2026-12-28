@@ -801,6 +801,27 @@
      lays out its own scrolling list, and a rule for every dialog put its
      header over its Up button. */
   #settings-modal .modal > :not(.modal-head) { overflow: auto; min-height: 0; }
+  /* Help > Database activity (v2026.12.351) */
+  .db-cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 6px; }
+  .db-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; min-width: 130px; }
+  .db-card b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .db-card span { font-size: 11.5px; opacity: .75; }
+  .db-card.bad b { color: #c0392b; }
+  .db-h { margin: 14px 0 6px; font-size: 13px; }
+  .db-scroll { max-height: 38vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .db-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .db-table th { position: sticky; top: 0; background: var(--panel, #fff); text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; user-select: none; }
+  .db-table th.txt, .db-table td.txt { text-align: left; }
+  .db-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: right; font-variant-numeric: tabular-nums; vertical-align: top; white-space: nowrap; }
+  .db-table td.sql { font-family: var(--mono); font-size: 11px; white-space: normal; word-break: break-word; min-width: 320px; max-width: 520px; }
+  .db-table td.plan { font-family: var(--mono); font-size: 11px; white-space: normal; max-width: 260px; }
+  .db-table tr.slow td:first-child { box-shadow: inset 3px 0 0 #c0392b; }
+  .db-table .scan { color: #c0392b; font-weight: 600; }
+  .db-bar { display: flex; align-items: center; gap: 8px; font-size: 11.5px; margin: 3px 0; }
+  .db-bar .name { width: 120px; text-align: right; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .db-bar .track { flex: 1; height: 10px; background: color-mix(in srgb, var(--border) 60%, transparent); border-radius: 5px; overflow: hidden; }
+  .db-bar .fill { height: 100%; background: #3b7dd8; }
+  .db-bar .val { width: 150px; font-variant-numeric: tabular-nums; }
   .modal-list { overflow: auto; padding: 6px; }
   .entry { padding: 7px 10px; border-radius: 5px; cursor: pointer; font-family: var(--mono); font-size: 12px; display: flex; justify-content: space-between; }
   .entry:hover { background: var(--panel-2); }

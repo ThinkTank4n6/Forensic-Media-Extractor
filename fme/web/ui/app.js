@@ -615,6 +615,109 @@ async function copyDiagnostics() {
   box.select();
 }
 
+// Help → Database activity (v2026.12.351): every statement the program has
+// run against a SQLite file, how often, how long, and which were slow
+// (fme/sqlwatch.py). Statements arrive with their values already taken out.
+let dbSnap = null;
+let dbSort = {key: "seconds", down: true};
+function dbTime(s) {
+  if (s >= 100) return `${Math.round(s).toLocaleString()} s`;
+  if (s >= 1) return `${s.toFixed(2)} s`;
+  if (s >= 0.001) return `${(s * 1000).toFixed(s >= 0.1 ? 0 : 1)} ms`;
+  return s > 0 ? "<1 ms" : "0";
+}
+function dbPlan(plan) {
+  // SCAN <table> is a read of every row; SEARCH ... USING INDEX is not.
+  return esc(plan || "").replace(/\bSCAN\b/g, `<span class="scan">SCAN</span>`);
+}
+function drawDb() {
+  const d = dbSnap;
+  if (!d) return;
+  const since = new Date(d.since * 1000);
+  if (document.activeElement !== $("db-ms")) $("db-ms").value = Math.round(d.threshold_ms);
+  const slowStatements = d.statements.filter(r => r.slow).length;
+  $("db-summary").innerHTML = [
+    [count(d.total_runs), "statements run"],
+    [d.statements.length.toLocaleString(), "different statements"],
+    [dbTime(d.total_seconds), "spent in SQLite"],
+    [count(d.total_slow), `slow runs (over ${Math.round(d.threshold_ms).toLocaleString()} ms)`, d.total_slow > 0],
+    [slowStatements.toLocaleString(), "statements that were ever slow", slowStatements > 0],
+    [since.toLocaleTimeString(), "counting since"],
+  ].map(([n, label, bad]) =>
+    `<div class="db-card${bad ? " bad" : ""}"><b>${esc(n)}</b><span>${esc(label)}</span></div>`).join("");
+
+  // Time by database: where the seconds went.
+  const by = {};
+  for (const r of d.statements) {
+    const b = by[r.db] || (by[r.db] = {seconds: 0, runs: 0, slow: 0});
+    b.seconds += r.seconds; b.runs += r.runs; b.slow += r.slow;
+  }
+  const most = Math.max(1e-9, ...Object.values(by).map(b => b.seconds));
+  $("db-bars").innerHTML = Object.entries(by).sort((a, b) => b[1].seconds - a[1].seconds)
+    .map(([name, b]) =>
+      `<div class="db-bar"><span class="name" title="${esc(name)}">${esc(name)}</span>` +
+      `<span class="track"><span class="fill" style="display:block;width:${(100 * b.seconds / most).toFixed(1)}%"></span></span>` +
+      `<span class="val">${dbTime(b.seconds)} · ${count(b.runs)} runs` +
+      `${b.slow ? ` · ${count(b.slow)} slow` : ""}</span></div>`).join("");
+
+  const cols = [
+    ["db", "Database", true], ["sql", "Statement", true], ["runs", "Runs"],
+    ["slow", "Slow"], ["seconds", "Total"], ["share", "Share"],
+    ["average", "Average"], ["worst", "Worst"], ["rows", "Rows"],
+    ["errors", "Errors"], ["plan", "Plan", true]];
+  let rows = d.statements.slice();
+  if ($("db-only-slow").checked) rows = rows.filter(r => r.slow);
+  const k = dbSort.key, sign = dbSort.down ? -1 : 1;
+  rows.sort((a, b) => (typeof a[k] === "string"
+    ? sign * String(a[k]).localeCompare(String(b[k])) : sign * (a[k] - b[k])));
+  const shown = rows.slice(0, 300);
+  $("db-table").innerHTML =
+    `<thead><tr>${cols.map(([key, label, txt]) =>
+      `<th data-sort="${key}" class="${txt ? "txt" : ""}">${label}` +
+      `${dbSort.key === key ? (dbSort.down ? " ▾" : " ▴") : ""}</th>`).join("")}</tr></thead>` +
+    `<tbody>${shown.map(r => `<tr class="${r.slow ? "slow" : ""}">` +
+      `<td class="txt">${esc(r.db)}</td><td class="txt sql">${esc(r.sql)}</td>` +
+      `<td>${count(r.runs)}</td><td>${r.slow ? count(r.slow) : ""}</td>` +
+      `<td>${dbTime(r.seconds)}</td><td>${(100 * r.share).toFixed(1)}%</td>` +
+      `<td>${dbTime(r.average)}</td><td>${dbTime(r.worst)}</td>` +
+      `<td>${count(r.rows)}</td><td>${r.errors ? count(r.errors) : ""}</td>` +
+      `<td class="txt plan">${dbPlan(r.plan)}</td></tr>`).join("") ||
+      `<tr><td class="txt" colspan="${cols.length}">${$("db-only-slow").checked
+        ? "No statement has been slow." : "Nothing has been run yet."}</td></tr>`}</tbody>`;
+  $("db-events").innerHTML =
+    `<thead><tr><th class="txt">When</th><th class="txt">Database</th><th>Took</th>` +
+    `<th>Rows</th><th class="txt">Statement</th></tr></thead><tbody>` +
+    (d.events.map(e => `<tr class="slow"><td class="txt">${new Date(e.at * 1000).toLocaleTimeString()}</td>` +
+      `<td class="txt">${esc(e.db)}</td><td>${dbTime(e.seconds)}</td>` +
+      `<td>${count(e.rows)}</td><td class="txt sql">${esc(e.sql)}</td></tr>`).join("") ||
+     `<tr><td class="txt" colspan="5">No run has taken longer than the threshold.</td></tr>`) +
+    `</tbody>`;
+  $("db-log").textContent = (rows.length > shown.length
+      ? `Showing the first ${shown.length} of ${rows.length.toLocaleString()} statements. ` : "") +
+    (d.log ? `Slow runs are also written to ${d.log} and to the console.` : "");
+}
+async function loadDb(path, opts) {
+  try { dbSnap = await api(path || "/api/dbwatch", opts); drawDb(); }
+  catch (e) { toast(esc(e.message), true); }
+}
+function openDb() {
+  $("db-modal").classList.add("open");
+  loadDb();
+}
+function dbAsText() {
+  const d = dbSnap;
+  if (!d) return "";
+  const lines = [`FME database activity since ${new Date(d.since * 1000).toLocaleString()}: ` +
+    `${d.total_runs} statements, ${dbTime(d.total_seconds)} in SQLite, ` +
+    `${d.total_slow} slow (over ${Math.round(d.threshold_ms)} ms)`, ""];
+  for (const r of d.statements.slice(0, 80)) {
+    lines.push(`${dbTime(r.seconds).padStart(9)}  ${String(r.runs).padStart(8)} runs  ` +
+      `${String(r.slow).padStart(4)} slow  worst ${dbTime(r.worst)}  rows ${r.rows}  [${r.db}] ${r.sql}`);
+    if (r.plan) lines.push(`${" ".repeat(11)}plan: ${r.plan}`);
+  }
+  return lines.join("\n");
+}
+
 // The window title says what the program is doing (v2026.12.349), from the
 // server, which also keeps a window of its own titled the same way.
 let titleTimer = null;
@@ -4243,6 +4346,12 @@ function ribbonDefinition() {
         {label: "What is installed", glyph: "✇", tip: "What this machine can actually do: which libraries are present and which evidence formats they make readable.", go: showInstalled},
       ]},
       {name: "Help", items: [
+        {label: "Database activity", glyph: "◔",
+         tip: "Every statement the program has run against its databases " +
+              "since it started: how often, how long, and which took longer " +
+              "than the threshold. Where to look when opening a case, a " +
+              "store check or the gallery is slow.",
+         go: openDb},
         {label: "Copy diagnostics", glyph: "⧉",
          tip: "Copies what the program is doing now and the console's last " +
               "200 lines, to paste to whoever maintains FME. It can hold " +
@@ -4874,6 +4983,33 @@ async function nudenetAction(body, busy) {
 }
 
 $("diag-close").addEventListener("click", () => $("diag-modal").classList.remove("open"));
+
+$("db-close").addEventListener("click", () => $("db-modal").classList.remove("open"));
+$("db-refresh").addEventListener("click", () => loadDb());
+$("db-only-slow").addEventListener("change", drawDb);
+$("db-reset").addEventListener("click", () => loadDb("/api/dbwatch/reset", {method: "POST", body: "{}"}));
+$("db-ms-save").addEventListener("click", () => loadDb("/api/dbwatch/threshold",
+  {method: "POST", body: JSON.stringify({ms: Number($("db-ms").value)})}));
+$("db-ms").addEventListener("keydown", e => { if (e.key === "Enter") $("db-ms-save").click(); });
+$("db-table").addEventListener("click", e => {
+  const th = e.target.closest("th[data-sort]");
+  if (!th) return;
+  const key = th.dataset.sort;
+  dbSort = {key, down: dbSort.key === key ? !dbSort.down : !["db", "sql", "plan"].includes(key)};
+  drawDb();
+});
+$("db-copy").addEventListener("click", async () => {
+  const text = dbAsText();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Database activity copied. It holds statements with their values taken out, and no case data.");
+  } catch (e) {
+    $("diag-text").value = text;
+    $("diag-modal").classList.add("open");
+    $("diag-text").focus();
+    $("diag-text").select();
+  }
+});
 
 $("set-nudenet-download").addEventListener("click", () =>
   nudenetAction({action: "download"}, "Downloading from PyPI and checking it…"));

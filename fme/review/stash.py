@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from fme import sqlwatch
 import time
 
 __version__ = "1.0.0"
@@ -51,6 +52,9 @@ CREATE TABLE IF NOT EXISTS stash (
     PRIMARY KEY (digest, algo)
 );
 CREATE INDEX IF NOT EXISTS idx_stash_digest ON stash(digest);
+-- v2026.12.351: the count by category the stash panel shows read every row
+-- and sorted them; from this index it reads only the categories.
+CREATE INDEX IF NOT EXISTS idx_stash_category ON stash(category);
 CREATE TABLE IF NOT EXISTS stash_meta (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
@@ -71,7 +75,7 @@ class Stash:
     def __init__(self, path: str = ""):
         self.path = os.path.abspath(path or default_path())
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self._con = sqlite3.connect(self.path, timeout=30)
+        self._con = sqlwatch.named("stash", self.path, timeout=30)
         self._con.row_factory = sqlite3.Row
         self._con.executescript(SCHEMA)
         # The region whose scheme a row's code is in (fme/review/regions.py).

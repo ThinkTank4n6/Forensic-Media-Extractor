@@ -343,7 +343,8 @@ def export(manifest_path: str, out_path: str, files_layout: str = "inplace",
         if os.path.isfile(case_path):
             try:
                 import sqlite3
-                con = sqlite3.connect(ro_uri(case_path), uri=True)
+                from fme import sqlwatch
+                con = sqlwatch.named("case", ro_uri(case_path), uri=True)
                 from fme.review import casedb
                 decisions = {}
                 sources = {}

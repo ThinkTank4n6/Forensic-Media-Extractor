@@ -1,0 +1,120 @@
+name: Security scans
+# v2026.12.351. The three checks EaveLuxOS runs, pointed at this program.
+# None of them publishes or changes anything; a failure here does not stop a
+# release (that is Test Cases' job), it shows red on this page.
+#   packages: every Python package the release installs, against published
+#             advisories (pip-audit)
+#   codeql:   GitHub's own reader of the Python and JavaScript source (CodeQL);
+#             its findings are under the repository's Security tab
+#   zap:      OWASP ZAP attacking a throwaway copy of the interface started on
+#             this runner: no case, no evidence, no hash store, nothing of
+#             anyone's. Its report is a file on the run (Artifacts). Slow, so
+#             not on a push.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 9 * * 1"       # Mondays, 9:41 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # What Test Cases and the Windows release install, so what is audited
+      # is what ships. requirements.txt gives floors, not pins: the audit is
+      # of the versions pip chooses today.
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install --prefer-binary -r requirements.txt
+      - run: python -m pip install pip-audit
+      # An advisory with no fixed release yet goes here as --ignore-vuln, with
+      # the reason beside it and in docs/SECURITY.md. None today.
+      - run: python -m pip_audit --skip-editable
+  codeql:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # The vendored readers are other people's code, read-only here and
+          # checked against vendored.json; findings in them go upstream.
+          config: |
+            paths-ignore:
+              - fme/vendor
+              - tests
+              - tools
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
+  zap:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # Everything the release installs, as Test Cases does: the copy under
+      # attack is the program as shipped, not a cut-down one.
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install --prefer-binary -r requirements.txt
+      # A copy with nothing in it: plain HTTP on port 8787, on this runner's
+      # loopback address. Started again if the scan presses Quit.
+      - name: Start a throwaway Forensic Media Extractor
+        run: |
+          mkdir -p zapwrk "$RUNNER_TEMP/fme-out"
+          cp .github/zap-rules.tsv zapwrk/rules.tsv
+          chmod -R a+rwX zapwrk
+          nohup sh -c 'while true; do python -m fme gui --no-browser --port 8787; sleep 1; done' > "$RUNNER_TEMP/fme.log" 2>&1 &
+          for i in $(seq 60); do
+            curl -fsS http://127.0.0.1:8787/api/health > /dev/null && exit 0
+            sleep 1
+          done
+          tail -n 40 "$RUNNER_TEMP/fme.log"
+          exit 1
+      # ZAP's own image, run directly, on the runner's network, so 127.0.0.1
+      # is the copy above; nothing is written to the repository's issues,
+      # which on a public repository would publish the findings.
+      # -j: its browser-driven spider too (the page is built by JavaScript);
+      # -I: findings don't fail the run, the report says them.
+      # The replacer adds the header this program's own page sends with
+      # every request that changes something (fme/web/request_guard.py).
+      # Without it the scan would only ever test the refusal; with it, it
+      # reaches the routes behind the guard, as a script injected into the
+      # page would.
+      - name: OWASP ZAP full scan
+        run: >-
+          docker run --rm --network host -v "$PWD/zapwrk:/zap/wrk:rw"
+          ghcr.io/zaproxy/zaproxy:stable
+          zap-full-scan.py -t http://127.0.0.1:8787 -j -m 5 -T 60
+          -c rules.tsv -r zap-report.html -J zap-report.json -I
+          -z "-config replacer.full_list(0).description=fme-page-header
+          -config replacer.full_list(0).enabled=true
+          -config replacer.full_list(0).matchtype=REQ_HEADER
+          -config replacer.full_list(0).matchstr=X-FME-Request
+          -config replacer.full_list(0).regex=false
+          -config replacer.full_list(0).replacement=1"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: zap-report
+          path: |
+            zapwrk/zap-report.html
+            zapwrk/zap-report.json
+          if-no-files-found: warn

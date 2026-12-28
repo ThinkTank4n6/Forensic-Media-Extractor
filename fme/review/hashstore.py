@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import sqlite3
+from fme import sqlwatch
 import sys
 import threading
 import time
@@ -257,7 +258,7 @@ def looks_like_store(path: str) -> bool:
         with open(path, "rb") as fh:
             if fh.read(16) != b"SQLite format 3\x00":
                 return False
-        con = sqlite3.connect(ro_uri(path), uri=True)
+        con = sqlwatch.named("hash store", ro_uri(path), uri=True)
         try:
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
@@ -761,7 +762,7 @@ class HashStore:
             # Which table and columns were used, so an import can be checked
             # instead of taken on trust.
             try:
-                con = sqlite3.connect(ro_uri(path), uri=True)
+                con = sqlwatch.named("NSRL file", ro_uri(path), uri=True)
                 table, columns, extra = rds_table(con)
                 con.close()
                 note = (f"read from \"{table}\" using {', '.join(columns)}"
@@ -1221,7 +1222,8 @@ class HashStore:
     def grade_changes(self, limit: int = 500) -> list:
         """The most recent regrades, newest first."""
         return [dict(r) for r in self._con.execute(
-            "SELECT * FROM grade_changes ORDER BY rowid DESC LIMIT ?",
+            "SELECT at, source, digest, old_category, old_label, new_category, "
+            "new_label, by FROM grade_changes ORDER BY rowid DESC LIMIT ?",
             (int(limit),))]
 
     @_rolls_back
@@ -1304,7 +1306,7 @@ class HashStore:
                 "skipped_hash_set": by_sets}
 
     def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self.path, check_same_thread=False,
+        con = sqlwatch.named("hash store", self.path, check_same_thread=False,
                               timeout=self._wait)
         con.execute(f"PRAGMA busy_timeout={int(self._wait * 1000)}")
         con.row_factory = sqlite3.Row
@@ -1415,7 +1417,7 @@ _NEXT_RECORD = object()
 
 def _stream_rds(path: str):
     """Every hash in an NSRL RDS database, with what it says about the file."""
-    con = sqlite3.connect(ro_uri(path), uri=True)
+    con = sqlwatch.named("NSRL file", ro_uri(path), uri=True)
     try:
         table, hashes, extra = rds_table(con)
         if not table:
@@ -1535,7 +1537,7 @@ def verify(path: str) -> dict:
         side = result["path"] + suffix
         if os.path.isfile(side):
             result.setdefault("side_files", {})[suffix] = os.path.getsize(side)
-    con = sqlite3.connect(ro_uri(result['path']), uri=True)
+    con = sqlwatch.named("hash store", ro_uri(result['path']), uri=True)
     con.row_factory = sqlite3.Row
     try:
         result["total"] = con.execute(
@@ -1628,9 +1630,9 @@ def move_store(source: str, destination: str) -> dict:
 
     # Through SQLite's own backup, which takes a consistent copy even while
     # something else is reading the store.
-    origin = sqlite3.connect(ro_uri(source), uri=True)
+    origin = sqlwatch.named("hash store", ro_uri(source), uri=True)
     try:
-        copy = sqlite3.connect(destination)
+        copy = sqlwatch.named("hash store copy", destination)
         try:
             origin.backup(copy)
         finally:

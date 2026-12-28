@@ -4,6 +4,120 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.351 — every database statement timed; the indexes the audit called for; the EaveLuxOS security scans
+
+No new feature for the examiner's work: this is the three database steps
+asked for, and the security checks EaveLuxOS gets.
+
+**Step 1: every statement, and the indexes.** Every statement the program
+runs against a database was listed with SQLite's plan for it, by running
+the whole test suite with `FME_SQL_AUDIT` set (`tools/query_audit.py`;
+the list is `docs/QUERIES.md`, 310 statements in 12 databases;
+11 still read a whole table with no index, each on purpose, below). Most
+already answered from an index or a key. An index on every filtered
+column was not added: each one is written on every insert, and a run
+writes far more than a review reads. These were the statements that read
+a whole table to answer a question about a few rows, and each now has
+its index:
+- **The gallery's sorted pages.** Sorting a large case by name, size,
+  type, modified or captured sorted the whole case again for every page:
+  0.4 s a page at 300,000 files, measured. Each sort now gets an index
+  the first time it is used (0.1 s, once), and a page is then read in
+  order: 0.3 ms. Made on first use because making all five with the
+  table doubled the time to load a case (`fileindex._SORT_INDEXES`).
+- **The hash server finds a person by their token** on every request,
+  and read the whole people table to do it (`users_token`).
+- **The hash server's log** (`access_who`, `access_action`), for the
+  summary below.
+- **Removing a flag** read every flagged file (`file_flags_flag`).
+- **The stash's count by category** read and sorted every row
+  (`idx_stash_category`).
+
+Left as they are, on purpose: statements that want every row (loading
+all decisions, the manifest), the store's Verify (it counts everything
+because that is what verifying is), and the recovery tool's reads of the
+audit trail, which are rare and would cost an index write on every
+grading.
+
+**Step 2: statements that read more than was used.**
+- **The hash server's summary read its whole access log** -- who, action,
+  detail and time of every lookup ever made -- to add up two counts and a
+  latest time per person, and held the lock every request waits on while
+  it did. With a few years of lookups, that is every examiner's lookup
+  waiting on an administrator's page. The counts are now SQLite's, from
+  an index; only contributions are read, for their case names. All three
+  reports over the log (summary, usage, client versions) now read on a
+  connection of their own, so a request never waits on one
+  (`Accounts._report`).
+- The case list and the store's regrade history named `SELECT *`; they
+  now name their columns.
+- Looked at and left: the store's lookup returns each match's record
+  because the details pane and the notes use it; the gallery's page
+  query selects only positions already.
+
+**Step 3: a slow-statement log and a view of it.** SQLite keeps no
+slow-query log, so the program now is one (`fme/sqlwatch.py`): every
+database is opened through it, and each statement's runs, time and rows
+are kept under its text with the values taken out. A run over the
+threshold (250 ms; `FME_SLOW_QUERY_MS`, or the box in the view) is
+counted, printed as `[slow query]`, written to `logs/slow_queries.log`,
+and explained with SQLite's plan. **Help → Database activity** shows it:
+totals, time by database, every statement by time used with runs, slow
+runs, share, average, worst, rows and plan, and the latest slow runs.
+Measured cost: about 4 microseconds a statement.
+
+**Security: the EaveLuxOS checks, pointed at this program**
+(`docs/SECURITY.md`).
+- **Security scans** workflow: pip-audit on every package the release
+  installs, CodeQL on the Python and JavaScript, and an OWASP ZAP full
+  scan of a throwaway copy of the interface (weekly and on demand; it
+  sends the page's own header so it reaches the routes behind the
+  guard). None of the three has run yet: their first results are the
+  next thing to read.
+- **Nothing made from a case is written to the browser's cache.**
+  Thumbnails, frames and posters were sent with a one-day lifetime, and a
+  browser keeps such a reply on disk -- in the examiner's own Windows
+  account -- long after the day and the case. Every reply made from a
+  case is now `no-store`. Measured in Chromium on a 300-picture case:
+  grading and scrolling make the same number of requests as before.
+- **Every reply carries** `nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy` and
+  `-Opener-Policy: same-origin`, and a `Permissions-Policy` with
+  everything off -- the interface's and the hash server's
+  (`fme/http_headers.py`).
+- **The access key leaves the address.** An interface reachable from
+  other machines is opened by an address carrying its key; the key then
+  stayed in the address bar and the history. The page is now asked for
+  again without it.
+- Flask's own server (the fallback when waitress is missing) no longer
+  names itself and its Python version.
+- A search of the program's own code for what a static scanner flags
+  (shell commands built from text, `eval`, `pickle`, `extractall`,
+  certificate checking off, debug mode) found none.
+
+Not applied, and why: EaveLuxOS's signed releases are for a program that
+updates itself, and its sign-in alerts, password re-asks and allowed
+hours belong to accounts, which the interface does not have.
+
+Not run here: the three scans (they run on GitHub); anything on Windows;
+the hash server's new indexes against a log of real size -- on a large
+log the first start after this release builds them, once, and may take
+a while.
+
+Reviewed, and fixed from the review before release:
+- **Reading rows two ways from one cursor lost rows.** Rows are fetched
+  256 at a time to time SQLite and not the caller; a loop left early and
+  then continued by `fetchone` skipped the rest of the batch. The rows
+  not yet asked for are now held on the cursor and every way of reading
+  takes from them first.
+- **A statement slow in a loop** printed a line every time: ten thousand
+  lines. It is said three times, then every hundredth; the count has
+  them all.
+- **Telling of a slow run can no longer fail the statement** (a console
+  that is closed, a log that cannot be written).
+- **The five sort indexes were first made with the table**, which
+  doubled the time to load a case; they are made on first use.
+
 ## v2026.12.350 — screening in the background; NudeNet tried on one picture; older cases open in seconds
 
 From an examiner's console on v2026.12.348: a NudeNet scan of a case of a few

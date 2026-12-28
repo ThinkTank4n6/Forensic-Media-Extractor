@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from fme import sqlwatch
 import threading
 from typing import Optional
 from fme.engines import timeutil
@@ -54,6 +55,18 @@ SORTS = {
     "captured": "captured",
     "grade": "grade",
 }
+
+# The sorts given an index of their own the first time a page is sorted that
+# way. Without one, every page of a sorted gallery sorted the whole case
+# again: 0.4 s a page at 300,000 files, measured, against under a
+# millisecond for "kind" and "deleted", which have theirs as filters. An
+# index on a column is in (column, seq) order, which is the page order.
+# Made on first use and not with the table, because making all five doubled
+# the time to load a case (1.8 s to 3.6 s at 300,000) for sorts most
+# reviews never use. "order" is the table's own order; "grade" cannot have
+# one, the grade being in case.db.
+_SORT_INDEXES = {name: SORTS[name]
+                 for name in ("name", "size", "type", "modified", "captured")}
 
 _COLUMNS = ("seq", "rel_path", "kind", "ext", "size", "deleted", "sha256",
             "source_path", "mtime", "captured", "container")
@@ -80,7 +93,7 @@ class FileIndex:
         # exactly that: after the first sync every query, cached or not, saw
         # the gradings as they were then, and grading a file changed nothing
         # on the page. tests/test_fileindex.py grades mid-test to catch it.
-        self._con = sqlite3.connect(":memory:", check_same_thread=False,
+        self._con = sqlwatch.named("gallery index", ":memory:", check_same_thread=False,
                                     uri=True, isolation_level=None)
         self._con.execute(
             "CREATE TABLE files (seq INTEGER PRIMARY KEY, rel_path TEXT, "
@@ -88,6 +101,9 @@ class FileIndex:
             "source_path TEXT, mtime TEXT, captured TEXT, container INTEGER)")
         for column in ("kind", "sha256", "deleted"):
             self._con.execute(f"CREATE INDEX i_{column} ON files ({column})")
+        # An index for a column a page is sorted by is made the first time
+        # it is (query, v2026.12.351): see _SORT_INDEXES.
+        self._sort_indexes: set = set()
         self._indexed = 0
         self._last = None          # rel_path of the last indexed row
         self._generation = 0
@@ -257,6 +273,10 @@ class FileIndex:
             if offset >= total and total:
                 offset = max(0, ((total - 1) // limit) * limit)
             order = "DESC" if descending else "ASC"
+            if sort in _SORT_INDEXES and sort not in self._sort_indexes:
+                self._con.execute(f"CREATE INDEX IF NOT EXISTS i_sort_{sort} "
+                                  f"ON files ({_SORT_INDEXES[sort]})")
+                self._sort_indexes.add(sort)
             seqs = [row[0] for row in self._con.execute(
                 f"SELECT seq FROM {source}{clause} "
                 f"ORDER BY {SORTS[sort]} {order}, seq {order} LIMIT ? OFFSET ?",

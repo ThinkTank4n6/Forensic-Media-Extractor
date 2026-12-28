@@ -68,6 +68,12 @@ record it, and the reports say so rather than leaving the line blank.
 Three kinds of testing, which are not equally strong. They are described
 separately on purpose.
 
+All of it is done by the people who build the tool. The plan for testing
+against NIST's reference images, with an independent repeat and a signed
+report per stable release, is [VALIDATION_PLAN.md](VALIDATION_PLAN.md);
+until such a report is published with a release, nothing here is an
+independent validation.
+
 ### 3.1 Known-answer tests — the strongest
 
 A volume is built by writing files whose contents are known, hashing them

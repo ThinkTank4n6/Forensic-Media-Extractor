@@ -46,6 +46,7 @@ import json
 import os
 import secrets
 import sqlite3
+from fme import sqlwatch
 import sys
 import threading
 import time
@@ -119,6 +120,15 @@ CREATE TABLE IF NOT EXISTS access (
     address TEXT NOT NULL DEFAULT '');
 
 CREATE INDEX IF NOT EXISTS access_at ON access(at);
+-- v2026.12.351, from the audit of every statement (docs/QUERIES.md).
+-- Every request finds its person by the hash of their token: the one
+-- statement the server runs most, and it read the whole table.
+CREATE INDEX IF NOT EXISTS users_token ON users(token_hash);
+-- The summary's counts per person and action, read from the index alone
+-- instead of from every row of a log that grows with every lookup; and
+-- the contributions on their own, without reading past the lookups.
+CREATE INDEX IF NOT EXISTS access_who ON access(who, action, at);
+CREATE INDEX IF NOT EXISTS access_action ON access(action);
 """
 
 
@@ -146,7 +156,7 @@ class Accounts:
         self.path = os.path.abspath(path)
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         self._lock = threading.Lock()
-        self._con = sqlite3.connect(self.path, check_same_thread=False,
+        self._con = sqlwatch.named("hash server", self.path, check_same_thread=False,
                                     timeout=60)
         self._con.row_factory = sqlite3.Row
         self._con.execute("PRAGMA busy_timeout=60000")
@@ -208,6 +218,27 @@ class Accounts:
             return None
         return {"name": row["name"], "role": row["role"]}
 
+    def _report(self, sql: str, params=()):
+        """Rows for a report over the whole access log, read on a connection
+        of its own.
+
+        Every request records itself on the one shared connection, under
+        the lock. A report that reads the log there holds that lock for as
+        long as the read takes, and with a few years of lookups that was
+        every examiner's lookup waiting on an administrator's page. A
+        second, read-only connection reads what is committed without
+        holding anything a request needs (v2026.12.351).
+        """
+        from fme.sqlite_uri import ro_uri
+        with self._lock:
+            self._con.commit()            # what was recorded so far is what is read
+        reader = sqlwatch.named("hash server", ro_uri(self.path), uri=True, timeout=60)
+        reader.row_factory = sqlite3.Row
+        try:
+            yield from reader.execute(sql, params)
+        finally:
+            reader.close()
+
     def users(self) -> list:
         with self._lock:
             return [dict(r) for r in self._con.execute(
@@ -262,10 +293,8 @@ class Accounts:
 
         GAP = _dt.timedelta(minutes=30)
         people, order = {}, []
-        with self._lock:
-            rows = self._con.execute(
-                "SELECT who, action, detail, at FROM access ORDER BY at").fetchall()
-        for row in rows:
+        for row in self._report(
+                "SELECT who, action, detail, at FROM access ORDER BY at"):
             who = row["who"]
             if who not in people:
                 people[who] = {
@@ -356,15 +385,13 @@ class Accounts:
         # Under the lock, like every other use of this connection: the
         # threaded server shares it, and a read racing record() failed with
         # "bad parameter or other API misuse" and a 500.
-        with self._lock:
-            rows = self._con.execute(
-                "SELECT who, detail, at FROM access "
-                "WHERE detail LIKE '%[client v%'").fetchall()
         # Grouped here by the mark record() appends -- the last one in the
         # detail. Taken from the first, a set or case name containing
         # "[client v" showed a version nobody runs.
         latest: dict = {}
-        for row in rows:
+        for row in self._report(
+                "SELECT who, detail, at FROM access "
+                "WHERE detail LIKE '%[client v%'"):
             version = _client_mark(row["detail"] or "")
             key = (row["who"], version)
             if version and row["at"] > latest.get(key, ""):
@@ -380,35 +407,43 @@ class Accounts:
         the only count here that means anything beyond activity: it says how
         much work has actually been fed back into the store.
         """
+        # v2026.12.351. This read every row of the log -- who, action,
+        # detail and time of every lookup ever made -- to add up two counts
+        # and a latest time per person, and held the lock every request
+        # waits on while it did. The counts are now SQLite's, from the
+        # access_who index; only contributions are read row by row, for
+        # the case names in their details.
         people = {}
-        with self._lock:
-            rows = self._con.execute(
-                "SELECT who, action, detail, at FROM access ORDER BY at").fetchall()
-        for row in rows:
-            entry = people.setdefault(row["who"], {
-                "who": row["who"], "lookups": 0, "contributions": 0,
+
+        def person(who):
+            return people.setdefault(who, {
+                "who": who, "lookups": 0, "contributions": 0,
                 "cases": set(), "last": ""})
+
+        for row in self._report(
+                "SELECT who, action, COUNT(*) AS n, MAX(at) AS last "
+                "FROM access GROUP BY who, action"):
+            entry = person(row["who"])
             if row["action"] == "lookup":
-                entry["lookups"] += 1
+                entry["lookups"] = row["n"]
             elif row["action"] == "contribute":
-                entry["contributions"] += 1
-                detail = row["detail"] or ""
-                if " as " in detail:
-                    entry["cases"].add(_strip_version(
-                        detail.split(" as ", 1)[1]).strip())
-            entry["last"] = row["at"]
+                entry["contributions"] = row["n"]
+            if (row["last"] or "") > entry["last"]:
+                entry["last"] = row["last"]
+        for row in self._report(
+                "SELECT who, detail FROM access WHERE action='contribute'"):
+            detail = row["detail"] or ""
+            if " as " in detail:
+                person(row["who"])["cases"].add(_strip_version(
+                    detail.split(" as ", 1)[1]).strip())
 
         rows = []
         for entry in people.values():
             entry["cases"] = len(entry["cases"])
             rows.append(entry)
         rows.sort(key=lambda r: (-r["lookups"], r["who"]))
-        with self._lock:
-            total = self._con.execute(
-                "SELECT COUNT(*) AS n FROM access WHERE action='lookup'"
-            ).fetchone()
         return {"people": rows, "users": len(self.users()),
-                "lookups": total["n"] if total else 0}
+                "lookups": sum(r["lookups"] for r in rows)}
 
     def access(self, limit: int = 200) -> list:
         with self._lock:
@@ -1595,8 +1630,10 @@ def build_app(store_path: str, accounts_path: str = "",
         # sends no form anywhere but here, and will not frame the page.
         if request.path.startswith("/admin"):
             response.headers["Content-Security-Policy"] = ADMIN_CSP
-            response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+        # Every reply, the API's too: never guessed at, framed, kept by a
+        # browser or a proxy between, or named to another site (v2026.12.351).
+        from fme.http_headers import harden
+        return harden(response, evidence=True)
 
     @app.route("/")
     def front():

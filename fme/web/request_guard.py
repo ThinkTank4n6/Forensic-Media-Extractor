@@ -30,6 +30,8 @@ from urllib.parse import urlsplit
 
 from flask import jsonify, request
 
+from fme.http_headers import HEADERS, NO_STORE, harden  # noqa: F401  (used below, and by callers)
+
 HEADER = "X-FME-Request"
 UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -83,6 +85,10 @@ def install(app, bound: Optional[str] = None) -> None:
         return response
 
     @app.after_request
+    def _harden(response):
+        return harden(response, evidence=from_a_case(request.path))
+
+    @app.after_request
     def _remember_key(response):
         # The key arrives once, in the address printed at start-up; the page
         # then carries it as a cookie. See require_key.
@@ -91,6 +97,22 @@ def install(app, bound: Optional[str] = None) -> None:
             response.set_cookie(KEY_COOKIE, key, httponly=True, samesite="Strict",
                                 secure=request.is_secure)
         return response
+
+    @app.before_request
+    def _key_out_of_the_address():
+        # The key arrives in the address, where it would stay: in the address
+        # bar, in the browser's history, and in anything that records the
+        # address of a page. Once it is right, the page is asked for again
+        # without it; the reply to this request sets the cookie
+        # (_remember_key), so the second one is let in.
+        key = app.config.get("FME_ACCESS_KEY")
+        if (key and request.method == "GET" and request.path == "/"
+                and request.args.get("key") and _has_key(key)):
+            from flask import redirect
+            rest = {k: v for k, v in request.args.items() if k != "key"}
+            from urllib.parse import urlencode
+            return redirect("/" + ("?" + urlencode(rest) if rest else ""), code=303)
+        return None
 
     @app.before_request
     def _only_our_own_page():
@@ -120,6 +142,16 @@ def install(app, bound: Optional[str] = None) -> None:
 
 
 KEY_COOKIE = "fme_key"
+
+def from_a_case(path: str) -> bool:
+    """Is a reply at *path* made from a case, or from this program's state?
+
+    Everything under /api/ is, but the base map: its tiles and style are a
+    map file the examiner installed, the same for every case.
+    """
+    return path.startswith("/api/") and not path.startswith("/api/basemap/")
+
+
 
 # Routes that hand back bytes recovered from evidence.
 EVIDENCE_PATHS = frozenset({"/api/file", "/api/thumb", "/api/preview",

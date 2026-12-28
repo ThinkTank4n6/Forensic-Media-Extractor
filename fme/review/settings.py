@@ -43,7 +43,10 @@ REMEMBERED = ("store_path", "store_cert", "examiner", "agency", "case_number",
               "category_region",
               # The offline basemap the locator maps are drawn on
               # (fme/engines/basemaps.py).
-              "basemap")
+              "basemap",
+              # Help > Database activity: milliseconds past which a
+              # statement is logged as slow (fme/sqlwatch.py).
+              "slow_query_ms")
 SECRET = "store_token"
 
 

@@ -37,7 +37,8 @@ kind, express or implied, and the author is not liable for any claim or
 damages arising from its use (see `LICENSE`). It is a tool for an examiner and
 does not replace the examiner's own verification of what it reports;
 [docs/VALIDATION.md](docs/VALIDATION.md) says what it has and has not been
-tested against.
+tested against, and [docs/VALIDATION_PLAN.md](docs/VALIDATION_PLAN.md) how it
+is to be validated against NIST's reference images.
 
 Code, models and libraries by other people keep their own licenses -- among
 them The Sleuth Kit (IBM Public License 1.0 / Common Public License 1.0,
@@ -185,6 +186,8 @@ summary = media_core.run_extraction("case.E01", "./out", mode="both")
 - `MANUAL.md` — the manual, also at **Menu → Manual** in the interface.
 - `SERVER_SETUP.md` — setting up the shared hash store, step by step.
 - `docs/AUDIT.md` — where this program stands against the other tool in this space.
+- `docs/SECURITY.md` — what is checked for security, by what and how often, and what was set aside.
+- `docs/QUERIES.md` — every statement the program runs against a database, with SQLite's plan for it.
 - `fme/vendor/` — two readers written by somebody else, used under MIT, with
   their licences and provenance. See the manual's "Code from other people".
 - `triage_report.py` — breaks a manifest down by engine, signature and size,
