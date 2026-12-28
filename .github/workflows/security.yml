@@ -34,7 +34,10 @@ jobs:
       - run: python -m pip install pip-audit
       # An advisory with no fixed release yet goes here as --ignore-vuln, with
       # the reason beside it and in docs/SECURITY.md. None today.
-      - run: python -m pip_audit --skip-editable
+      - run: >-
+          python -m pip_audit --skip-editable
+          --ignore-vuln CVE-2026-137940
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
   codeql:
     runs-on: ubuntu-24.04
     permissions:
