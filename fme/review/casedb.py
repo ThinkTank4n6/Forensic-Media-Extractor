@@ -262,6 +262,21 @@ def parse_restore_detail(detail: str):
     return True, state
 
 
+def evidence_located(case_path: str, evidence_path: str, detail: str) -> None:
+    """Record where a case's evidence is now, and that it was said.
+
+    On a handle of its own, opened and closed here: the case may not be
+    open in the interface, and the one the interface shares is never closed
+    by a borrower.
+    """
+    case = CaseDB(case_path)
+    try:
+        case.set_meta_value("evidence_path", evidence_path)
+        case.log("evidence located", detail=detail)
+    finally:
+        case.close()
+
+
 def _now() -> str:
     # Local time with its offset written in ("...T14:05:00-05:00"). Without
     # the offset a time is ambiguous for the hour the clocks go back, in a

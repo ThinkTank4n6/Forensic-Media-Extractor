@@ -110,6 +110,13 @@ at all.
 - **A case that will not open** names the step it is on, and after a
   minute on one step the console lists what every part of the program is
   doing. Copy diagnostics then has it.
+- **Evidence that was moved.** A case whose evidence is no longer at the
+  path it was run from says so in the case list, with **locate it**.
+  Choose the file where it is now: it is checked against what the case
+  recorded (the hashes stored inside an E01, otherwise its size), a
+  different image is refused, and the change is written to the case's
+  audit trail. Reviewing, grading and reporting do not need the evidence;
+  this corrects the path the list shows.
 - **Help → Database activity** lists every statement the program has run
   against a database since it started -- the case, the case list, the
   hash store, the manifest, and databases read from evidence -- with how

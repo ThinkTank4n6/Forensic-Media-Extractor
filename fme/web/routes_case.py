@@ -244,6 +244,37 @@ def api_case_resume():
     return _core._start_run(request_fields, source, resume_dir=out_dir)
 
 
+@app.route("/api/case/evidence", methods=["POST"])
+def api_case_evidence():
+    """Point a case at where its evidence is now (v2026.12.352).
+
+    The case list shows the path the run was made from. An image moved to
+    another drive or server left that path dead, with nothing to correct it.
+    The new path is checked against what the case recorded about its
+    evidence, kept in the case itself, and written to its audit trail; the
+    manifest, which says where the run read from, is not changed.
+    """
+    data = request.get_json(force=True) or {}
+    out_dir = (data.get("out_dir") or "").strip()
+    path = os.path.abspath(os.path.expanduser((data.get("path") or "").strip()))
+    book = _registry()
+    known = book.get(out_dir) if out_dir else {}
+    if not known:
+        return error_response(KeyError("Not a case in the list."), status=404)
+    try:
+        how = _core.evidence_match(known["out_dir"], path)
+    except ValueError as exc:
+        return error_response(exc)
+    try:
+        casedb.evidence_located(
+            os.path.join(known["out_dir"], "case.db"), path,
+            f"was {known.get('source') or '(not recorded)'}; now {path}; {how}")
+        updated = book.refresh(known["out_dir"])
+    except (OSError, sqlite3.Error) as exc:
+        return error_response(exc)
+    return jsonify({"ok": True, "source": updated.get("source"), "how": how})
+
+
 @app.route("/api/case/rebuild", methods=["POST"])
 def api_case_rebuild():
     """Put a manifest back on a run that was interrupted."""

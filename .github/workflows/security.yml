@@ -33,7 +33,11 @@ jobs:
       - run: python -m pip install --prefer-binary -r requirements.txt
       - run: python -m pip install pip-audit
       # An advisory with no fixed release yet goes here as --ignore-vuln, with
-      # the reason beside it and in docs/SECURITY.md. None today.
+      # the reason beside it and in docs/SECURITY.md.
+      # CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0: ImageMath
+      # divide or modulo on a crafted TIFF crashes the process): no fixed
+      # Pillow is on PyPI yet, and this program never calls ImageMath.
+      # Remove both when a fixed Pillow is out.
       - run: >-
           python -m pip_audit --skip-editable
           --ignore-vuln CVE-2026-137940

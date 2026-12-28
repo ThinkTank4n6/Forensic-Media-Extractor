@@ -107,7 +107,21 @@ anything.
 | 10035 | Strict-Transport-Security not set | the interface is plain HTTP on this machine; on the hash server it would apply to the host on every port |
 | 10055 | CSP allows inline styles | the page sets `style=""` attributes throughout, which a nonce cannot cover; a style cannot run script |
 
-pip-audit advisories set aside: none.
+pip-audit advisories set aside:
+
+| advisory | what | why |
+| --- | --- | --- |
+| CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) | Pillow 13.0.0: an ImageMath divide or modulo on a crafted TIFF crashes the process | no fixed Pillow is on PyPI yet; this program never calls ImageMath (a search of `fme/` and `tools/`, the vendored readers included, finds none). Remove when a fixed Pillow is out. |
+
+CodeQL alerts dismissed as "won't fix", first scan (December 28, 2026):
+
+| rule | count | why |
+| --- | --- | --- |
+| Uncontrolled data used in path expression | 58 | The paths are the examiner's own: the evidence to open, the set to import, the folder to write to. Opening a path its user names is what the program is for. What stands between those routes and anyone else is the request guard (this machine only, the page's own header, a host check, an access key when other machines can reach it), which is tested. One of the 58 is the hash server's import of a set by its path on the server, which only an administrator can ask for. |
+| Clear-text storage of sensitive information (private) | 3 | CodeQL's "private" data is a place, a name, an address. The three lines write the report and the map file, and a file's GPS position and its owner's names are what a forensic report is asked to say. The report is written into the case folder, which is evidence storage and is protected as that. No password or key is in it: the key that opened a volume is never kept in the case. |
+| Information exposure through an exception | 13 | The rule is about stack traces. These lines send the error's one-line message, never a traceback: it is how the examiner is told why an image would not open or a set would not import. In the interface the reader is the examiner at their own machine. On the hash server every one is behind a token, and the import and remove routes and the pages are an administrator's; a message there can name a path on the server, to someone already trusted with the store. |
+| Construction of a cookie using user-supplied input | 1 | The hash server's sign-in. The token from the form becomes the cookie only after it has matched a stored token's hash, so the value is one the server issued. |
+| Overly permissive regular expression range | 1 | `docx_parts._NOT_XML` lists the characters XML 1.0 cannot carry; the ranges are the ones the XML standard gives. |
 
 ## What EaveLuxOS has that this program does not
 
@@ -125,7 +139,7 @@ pip-audit advisories set aside: none.
 ## Not done
 
 - No independent penetration test.
-- The ZAP and CodeQL jobs had not been run when this was written; their
-  first results are the next thing to read.
+- The ZAP job's report had not been read when this was written. CodeQL's
+  and pip-audit's first results are in the tables above.
 - The interface run from source without waitress falls back to Flask's
   own server, which is for this machine only.

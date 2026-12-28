@@ -4,6 +4,47 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2026.12.352 — a case can be pointed at evidence that was moved; the first Security scans results
+
+- **Locate evidence.** The case list shows the path the run was made
+  from. An image moved to another drive or server left that path dead,
+  with nothing in the interface to correct it. A row whose evidence is
+  not at its path now says so, and **locate it** opens the file picker.
+  The file chosen is checked against what the case recorded: by the
+  hashes the acquisition stored inside the image when the case has them
+  (an E01 does), otherwise by size; a different image is refused, with
+  the two values. The new path is kept in the case itself, so a rescan
+  does not undo it, and the change is written to the case's audit trail
+  with the old path, the new one and how it was checked. The manifest,
+  which says where the run read from, is not changed. Reviewing, grading
+  and reporting never needed the evidence; this corrects what the list
+  shows. Not done: the media is not read and hashed again (hours, for a
+  path in a list), so a raw image is matched by size alone, and the row
+  says so; a run stopped before the end still resumes only from the
+  path it was started from; the picker chooses files, so a case made
+  from a folder cannot be pointed at a moved folder from the page.
+
+The scans (no program code changed for these):
+
+- **pip-audit was red** on Pillow 13.0.0 (CVE-2026-137940,
+  GHSA-rr9w-vmjp-9cg9): an ImageMath divide or modulo on a crafted TIFF
+  crashes the process. pip-audit lists no fixed Pillow, and this program
+  never calls ImageMath, so the advisory is set aside in the workflow
+  with its reason, as EaveLuxOS does. Remove it when a fixed Pillow is
+  out.
+- **CodeQL's first scan raised 76 alerts.** The code at every flagged
+  line was read; none needed a change. 58 are paths the examiner names
+  (the evidence, a set, the output folder), 3 are the report and map
+  file writing locations and names, 13 are one-line error messages
+  (never a traceback), 1 is the hash server's sign-in cookie, set only
+  after the token matches, and 1 is the list of characters XML forbids.
+  Each is dismissed on GitHub with its reason, and the reasons are in
+  `docs/SECURITY.md`. The rules stay on, so a new alert in new code
+  still shows.
+
+Not seen yet: the OWASP ZAP report (weekly, or Actions → Security scans →
+Run workflow).
+
 ## v2026.12.351 — every database statement timed; the indexes the audit called for; the EaveLuxOS security scans
 
 No new feature for the examiner's work: this is the three database steps

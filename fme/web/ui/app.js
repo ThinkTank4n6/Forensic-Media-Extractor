@@ -4043,7 +4043,15 @@ async function loadCases() {
                     ? ` <span class="tag del">nothing recoverable here</span>`
                     : ` <span class="tag del">folder missing</span>`) +
               `</div>
-              <div class="sub">${esc(c.source || c.out_dir)}</div>
+              <div class="sub">${esc(c.source || c.out_dir)}` +
+              (c.source && c.source_there === false
+                ? ` <span class="tag del">evidence not at this path — ` +
+                  `<a href="#" data-locate="${esc(c.out_dir)}" ` +
+                  `data-was="${esc(c.source)}" title="Reviewing, grading and ` +
+                  `reporting do not need the evidence. This only corrects the ` +
+                  `path shown here: the file you choose is checked against ` +
+                  `what the case recorded, and the change is written to the ` +
+                  `case's audit trail.">locate it</a></span>` : "") + `</div>
               <div class="sub">${esc(c.out_dir)}</div>
             </div>
             <div class="stat"><strong>${c.files.toLocaleString()}</strong>files</div>
@@ -4068,6 +4076,20 @@ async function loadCases() {
       : `<p class="hint">No cases yet. Run an extraction, or scan a folder ` +
         `holding output from earlier runs.</p>`;
 
+    $("cases-list").querySelectorAll("[data-locate]").forEach(link =>
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openBrowser(async picked => {
+        try {
+          const d = await api("/api/case/evidence", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({out_dir: link.dataset.locate, path: picked})});
+          await loadCases();
+          toast(`Evidence located.<br><span class="hint">Checked: ${esc(d.how)}.</span>`);
+        } catch (e) { toast(esc(e.message), true); }
+      }, link.dataset.was, "Where is this case's evidence now?");
+    }));
     $("cases-list").querySelectorAll("[data-rebuild]").forEach(link =>
     link.addEventListener("click", event => {
       event.preventDefault();

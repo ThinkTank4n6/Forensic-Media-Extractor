@@ -190,6 +190,10 @@ class CaseRegistry:
             case["has_review"] = os.path.isfile(
                 os.path.join(case["out_dir"], "case.db"))
             case.update(resume_state(case["out_dir"]))
+            # The evidence a case was made from can be moved without the
+            # case knowing; the row says so and offers to be pointed at it.
+            case["source_there"] = (not case["source"]
+                                    or os.path.exists(case["source"]))
             case["fingerprint"] = (case.get("fingerprint")
                                    or (fingerprint(case["out_dir"])
                                        if case["present"] else ""))
@@ -248,6 +252,7 @@ class CaseRegistry:
         source = facts["source"]
 
         categorized = 0
+        moved = ""                 # where the evidence is now, if it was moved
         case_path = os.path.join(out_dir, "case.db")
         if os.path.isfile(case_path):
             try:
@@ -262,6 +267,9 @@ class CaseRegistry:
                     "SELECT COUNT(*) FROM decisions WHERE category != ?",
                     (regions.get(row[0] if row else "US").uncategorized,)
                 ).fetchone()[0]
+                at = con.execute("SELECT value FROM meta WHERE "
+                                 "key='evidence_path'").fetchone()
+                moved = at[0] if at else ""
                 con.close()
             except sqlite3.Error:
                 pass
@@ -271,10 +279,13 @@ class CaseRegistry:
             self._con.execute(
                 "UPDATE cases SET files=?, images=?, videos=?, categorized=?, "
                 "fingerprint = CASE WHEN ? != '' THEN ? ELSE fingerprint END, "
-                "source = CASE WHEN source = '' THEN ? ELSE source END "
-                "WHERE out_dir=?",
-                (files, images, videos, categorized, mark, mark, source,
-                 out_dir))
+                # The case's own word on where its evidence is now (Locate
+                # evidence, v2026.12.352) outlasts a rescan, which reads the
+                # path the run was made from out of the manifest again.
+                "source = CASE WHEN ? != '' THEN ? WHEN source = '' THEN ? "
+                "ELSE source END WHERE out_dir=?",
+                (files, images, videos, categorized, mark, mark, moved, moved,
+                 source, out_dir))
             self._con.commit()
         return self.get(out_dir)
 

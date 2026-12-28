@@ -2847,6 +2847,57 @@ PREVIEWABLE = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "avif",
                "mp4", "webm", "mov", "ogv"}
 
 
+def evidence_match(out_dir: str, path: str) -> str:
+    """How *path* was shown to be the evidence the case in *out_dir* was
+    made from; ValueError, with the reason, when it is not.
+
+    By the hashes the acquisition stored inside the image when the case
+    recorded them (an E01 does), otherwise by size. The media is not read
+    and hashed again: that is hours, for a path shown in a list.
+    """
+    from fme.engines import evidence_hash, image_readers
+    try:
+        with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as fh:
+            summary = json.load(fh).get("summary") or {}
+    except (OSError, ValueError):
+        raise ValueError("This case has no list of its files to check the "
+                         "evidence against.") from None
+    if not os.path.exists(path):
+        raise ValueError(f"No such file or folder: {path}")
+    if os.path.isdir(path):
+        if summary.get("mode") != "folder":
+            raise ValueError("This case was made from an image file, and "
+                             "that is a folder.")
+        return "a folder; what is in it was not compared"
+    size, stored = os.path.getsize(path), {}
+    try:
+        reader = image_readers.open_image(path)
+        try:
+            size = reader.size
+            stored = evidence_hash.stored_hashes(reader, path)
+        finally:
+            reader.close()
+    except Exception:  # noqa: BLE001 - not an image (a package): its size as a file
+        pass
+    recorded = (summary.get("evidence") or {}).get("stored") or {}
+    shared = sorted(set(recorded) & set(stored))
+    if shared:
+        differ = [a for a in shared if str(recorded[a]).lower() != stored[a]]
+        if differ:
+            raise ValueError(
+                f"That is a different image: its stored {differ[0].upper()} is "
+                f"{stored[differ[0]]}, and this case was made from one with "
+                f"{str(recorded[differ[0]]).lower()}.")
+        return ("the " + " and ".join(a.upper() for a in shared)
+                + " stored in the image match the case's")
+    wanted = summary.get("image_size")
+    if wanted and int(wanted) not in (size, os.path.getsize(path)):
+        raise ValueError(f"That is not the same evidence: it is {size:,} bytes, "
+                         f"and this case was made from {int(wanted):,}.")
+    return (f"the same size, {size:,} bytes; it stores no hash to compare, "
+            f"and it was not hashed again")
+
+
 def resume_mismatch(source: str, asked: dict, run: dict) -> str:
     """Why the engine would refuse to resume this note now, or ""."""
     opts = dict(media_core.DEFAULT_OPTIONS)
