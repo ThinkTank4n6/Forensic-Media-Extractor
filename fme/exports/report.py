@@ -672,6 +672,9 @@ def coverage_limits(manifest: dict) -> list:
                                "the end"),
         ("csv_rows_failed", "manifest.csv line(s) that could not be written "
                             "(the records are in manifest.db and manifest.json)"),
+        ("csv_not_rewritten", "CSV file(s) open in another program when the run "
+                              "ended, so without its last corrections (the "
+                              "records are in manifest.db and manifest.json)"),
     ]
     shown_over = [f"{summary[key]:,} {what}" for key, what in passed_over
                   if summary.get(key)]

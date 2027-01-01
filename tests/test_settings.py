@@ -142,12 +142,16 @@ ok &= os.path.abspath(_used) == os.path.abspath(_central)
 print(f"   a fresh start uses it: {os.path.abspath(_used) == os.path.abspath(_central)}")
 
 # And a folder that cannot be used -- an evidence drive that is not
-# attached today -- must not stop the program starting.
+# attached today -- must not stop the program starting. Inside a file, which
+# no system allows: Windows simply made the "/proc/..." used here before.
+_file = os.path.join(_central, "a file")
+open(_file, "w").close()
+_unusable = os.path.join(_file, "results")
 _gone = f"""
 import os, sys
 sys.path.insert(0, {os.path.dirname(os.path.dirname(os.path.abspath(__file__)))!r})
 from fme.review import settings
-settings.save({{"output_root": "/proc/cannot/make/this"}})
+settings.save({{"output_root": {_unusable!r}}})
 from fme.web import media_gui
 print(media_gui.OUT_ROOT)
 """

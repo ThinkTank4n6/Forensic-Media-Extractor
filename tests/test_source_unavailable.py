@@ -143,7 +143,16 @@ def main():
     if os.path.exists(fake + ".away"):
         os.rename(fake + ".away", fake)
 
-    image = os.path.join(ROOT, "card.img")
+    # On a drive of its own, reached through a link, so it can be unplugged:
+    # Windows renames no file that is open, but the link to its folder it does.
+    drive = os.path.join(ROOT, "drive")
+    os.makedirs(os.path.join(ROOT, "disk"))
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(os.path.join(ROOT, "disk"), drive)
+    else:
+        os.symlink(os.path.join(ROOT, "disk"), drive)
+    image = os.path.join(drive, "card.img")
     with contextlib.redirect_stdout(io.StringIO()):
         fixtures.main(image)
 
@@ -206,7 +215,7 @@ def main():
 
 
     def walk_then_drop(reader, out, args, stats, *rest, **kw):
-        os.rename(image, image + ".away")       # the drive is gone
+        os.rename(drive, drive + ".away")       # the drive is gone
         raise OSError("pyewf_handle_read_buffer: unable to read data ... "
                       "The device is not ready.")
 
@@ -220,7 +229,7 @@ def main():
     with _engine.replaced("run_fs_engine", walk_then_drop), \
             _engine.replaced("run_carve_engine", carve_watch):
         summary = run(case, mode="both", workers=1)
-    os.rename(image + ".away", image)
+    os.rename(drive + ".away", drive)
     check("the run stops as interrupted", summary.get("canceled") is True)
     check("and says why", "card.img" in (summary.get("source_unavailable") or ""),
           summary.get("source_unavailable"))
@@ -295,7 +304,7 @@ def main():
 
     def drop_then_carve(reader, out, args, stats, *rest, **kw):
         # The main process has the image open; the workers open it by name.
-        os.rename(image, image + ".away")
+        os.rename(drive, drive + ".away")
         return real_parallel(reader, out, args, stats, *rest, **kw)
 
 
@@ -303,7 +312,7 @@ def main():
     with _engine.replaced("run_carve_engine_parallel", drop_then_carve), \
             contextlib.redirect_stderr(io.StringIO()):
         summary = run(case, mode="carve", workers=2)
-    os.rename(image + ".away", image)
+    os.rename(drive + ".away", drive)
     said = summary.get("source_unavailable") or ""
     check("the carve stops as interrupted and says the evidence went",
           summary.get("canceled") is True and "card.img" in said and "stripe" in said, said)

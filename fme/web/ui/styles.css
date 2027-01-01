@@ -332,9 +332,13 @@
      summary is one line until it is asked for. */
   .reviewstrip { display: none; }
   body.reviewing .reviewstrip {
-    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    display: flex; gap: 8px; align-items: center;
     margin-bottom: 8px; font-size: 12px;
   }
+  /* One line whatever the path's length: a long one pushed the buttons to a
+     second row and the second row of tiles off a 1280 x 720 screen. */
+  .reviewstrip > * { flex: none; white-space: nowrap; }
+  #review-source { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .reviewstrip button.small { padding: 3px 8px; font-size: 12px; }
   body.reviewing:not(.show-settings) #controls-col { display: none; }
   body.reviewing:not(.show-panels) #vic-box,

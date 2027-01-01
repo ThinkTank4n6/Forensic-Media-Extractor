@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
@@ -64,7 +65,9 @@ def release(version, cases=0, hashes=0, age=0):
     if hashes:
         store = hashstore.HashStore(os.path.join(folder, "hash_store.db"), create=True)
         store.close() if hasattr(store, "close") else None
-        with sqlite3.connect(os.path.join(folder, "hash_store.db")) as db:
+        # closing(): "with connect()" commits and leaves the file open, and
+        # Windows deletes no open file.
+        with closing(sqlite3.connect(os.path.join(folder, "hash_store.db"))) as db, db:
             db.executemany("INSERT INTO hashes (digest, algo, source_id, category) "
                            "VALUES (?, 'sha256', 1, 1)", [(f"{n:064x}",) for n in range(hashes)])
     for name in ("cases.db", "hash_store.db"):
@@ -142,7 +145,7 @@ print("Not another program's file")
 shutil.rmtree(DOWNLOADS)
 other = os.path.join(DOWNLOADS, "SomeOtherTool")
 os.makedirs(other)
-with sqlite3.connect(os.path.join(other, "cases.db")) as db:
+with closing(sqlite3.connect(os.path.join(other, "cases.db"))) as db, db:
     db.execute("CREATE TABLE tickets (id INTEGER)")
 got = run_release(release("2026.11.346"), os.path.join(ROOT, "account-c"))
 check("a cases.db without FME's tables is not taken", not got.get("carried", {}).get("cases.db")
@@ -188,7 +191,7 @@ moved = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0
 check("is moved, not copied: it is in the account's folder and no longer in the old one",
       moved.get("there") and not os.path.exists(os.path.join(old, "hash_store.db")),
       moved or done.stderr[-300:])
-with sqlite3.connect(os.path.join(ROOT, "state-f", "hash_store.db")) as db:
+with closing(sqlite3.connect(os.path.join(ROOT, "state-f", "hash_store.db"))) as db:
     count = db.execute("SELECT COUNT(*) FROM hashes").fetchone()[0]
 check("whole", count == 11, count)
 

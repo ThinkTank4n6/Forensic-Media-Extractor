@@ -150,6 +150,10 @@ con = sqlite3.connect(os.path.join(cdir, "case.db"))
 who = con.execute("SELECT categorized_by FROM decisions").fetchone()
 con.close()
 check("a grading is credited to the examiner this machine names", who == ("Det. Reviewer",), who)
+if os.name == "nt":
+    # Windows moves no file that is open. The handle is let go of first, so
+    # what is checked there is that the new file is noticed and opened.
+    gui.CASES[cdir].close(force=True)
 os.replace(os.path.join(cdir, "case.db"), os.path.join(ROOT, "case.db.moved"))
 for side in ("-wal", "-shm"):
     if os.path.exists(os.path.join(cdir, "case.db" + side)):

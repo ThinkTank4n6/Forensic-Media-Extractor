@@ -1225,6 +1225,7 @@ function enterReview(source) {
   $("review-panels").setAttribute("aria-expanded", "false");
   $("summary").classList.remove("open");
   $("review-source").textContent = source ? "Case from " + source : "";
+  $("review-source").title = source || "";          // the line may be cut short
   askWellbeingOnce();
   if ($("details-col").style.display === "none") {
     setDetailsVisible(true);

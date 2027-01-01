@@ -57,7 +57,10 @@ with socket.socket() as probe:
 
 shutil.rmtree(ROOT, ignore_errors=True)
 os.makedirs(ROOT)
-image = os.path.join(ROOT, "card.img")
+# A path as long as an examiner's: it once took the line above the tiles to
+# two, and only Windows' longer temporary folder showed it.
+image = os.path.join(ROOT, "Evidence received 2026-12-28", "Item 14 - SanDisk Ultra", "card.img")
+os.makedirs(os.path.dirname(image))
 with contextlib.redirect_stdout(io.StringIO()):
     fixtures.main(image)
 server = subprocess.Popen(
@@ -263,6 +266,11 @@ try:
         wrapped = page.evaluate("""() => [...document.querySelectorAll('#gallery .card .nm')]
             .filter(n => n.getBoundingClientRect().height > 20).map(n => n.textContent)""")
         check("a tile's name is one line, so every row is the same height", not wrapped, wrapped)
+        strip = page.evaluate("""() => {
+            const s = document.getElementById('review-source');
+            return [document.getElementById('review-strip').offsetHeight, s.title]; }""")
+        check("the case's source is one line however long its path, whole in its tooltip",
+              strip[0] < 40 and strip[1].endswith("card.img"), strip)
         check("the categories are one row", rows["barHeight"] < 40, rows["barHeight"])
         check("and two rows of tiles are on screen at 1280 x 720, page at the top",
               len(rows["tops"]) >= 2 and rows["second"] and rows["second"] <= 712, rows)

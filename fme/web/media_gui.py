@@ -1629,8 +1629,10 @@ def _evidence_name(path: str) -> str:
             inside = False
         if not inside:
             continue
-        rel = os.path.relpath(full, root).replace(os.sep, "/")
-        record = _job_record(jid, rel)
+        # Recorded with the separator of the system the run was made on.
+        # Asked for with "/" alone, no file was ever found on Windows.
+        rel = os.path.relpath(full, root)
+        record = _job_record(jid, rel) or _job_record(jid, rel.replace(os.sep, "/"))
         if record and record.get("source_path"):
             return record["source_path"]
     return ""
