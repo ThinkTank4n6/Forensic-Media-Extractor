@@ -1629,8 +1629,10 @@ def _evidence_name(path: str) -> str:
             inside = False
         if not inside:
             continue
-        rel = os.path.relpath(full, root).replace(os.sep, "/")
-        record = _job_record(jid, rel)
+        # Recorded with the separator of the system the run was made on.
+        # Asked for with "/" alone, no file was ever found on Windows.
+        rel = os.path.relpath(full, root)
+        record = _job_record(jid, rel) or _job_record(jid, rel.replace(os.sep, "/"))
         if record and record.get("source_path"):
             return record["source_path"]
     return ""
@@ -2399,7 +2401,9 @@ def _parent_of(path: str):
     started on. None means there really is nothing above.
     """
     absolute = os.path.abspath(path)
-    parent = os.path.dirname(absolute.rstrip(os.sep) or os.sep)
+    # Not stripped of its last separator first: that made "C:\\" into "C:",
+    # which is the folder the program runs in, not the list of drives.
+    parent = os.path.dirname(absolute)
     if parent and parent != absolute:
         return parent
     if os.name == "nt":

@@ -268,7 +268,9 @@ def _lzfse(buf: bytes) -> bytes:
 # Bump when a texture's decode changes, so what was made from the older one --
 # tiles, previews, a picture's similarity, faces and descriptions -- is made
 # again (media_gui._refresh_texture_renders). 2: tiled ASTC 4x4 is untiled.
-DECODE_VERSION = 2
+# 3: on Windows the @2x in the evidence name was never found, so those
+# snapshots were still drawn with their blocks out of order (v2027.1.354).
+DECODE_VERSION = 3
 
 # ---- tiled ASTC 4x4 in AAPL textures (v2026.11.343) ----------------------
 #

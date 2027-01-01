@@ -23,6 +23,7 @@ import logging
 import copy
 import os
 import re
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Iterator, Optional
@@ -1250,11 +1251,20 @@ class OutputManager:
                              [asdict(d) for d in self.duplicates])
         self._db.set_meta("closed", "1")
         self._db.close()
-        _write_replacing(self._csv_path, lambda fh: _csv_rows(fh, fields, self.records))
         # duplicates.csv too: a row that failed to append was missing from it
         # for good, while manifest.json listed it (v2026.11.319).
-        _write_replacing(self._dup_csv_path,
-                         lambda fh: _csv_rows(fh, fields, self.duplicates))
+        for path, rows in ((self._csv_path, self.records),
+                           (self._dup_csv_path, self.duplicates)):
+            try:
+                _write_replacing(path, lambda fh, rows=rows: _csv_rows(fh, fields, rows))
+            except PermissionError as exc:
+                # Open in Excel, on Windows, as the run ended. Raised, it
+                # stopped this before manifest.json was written, and a
+                # finished run was listed as one that never finished.
+                summary["csv_not_rewritten"] = summary.get("csv_not_rewritten", 0) + 1
+                LOG.warning("%s is open in another program and was left as it "
+                            "was; manifest.json and manifest.db are complete "
+                            "(%s)", path, exc)
         # And both are written beside and renamed into place: a crash while
         # writing left an empty or half-written manifest.json, the file
         # every report reads.
@@ -1287,7 +1297,24 @@ def _write_replacing(path: str, write) -> None:
         write(fh)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(scratch, path)
+    try:
+        replace_file(scratch, path)
+    except OSError:
+        _silent_unlink(scratch)
+        raise
+
+
+def replace_file(scratch: str, dest: str) -> None:
+    """os.replace, tried again where Windows refuses it for a moment: while
+    another program has dest open, or another export is mid-rename."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+        try:
+            os.replace(scratch, dest)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def _silent_unlink(path: str) -> None:

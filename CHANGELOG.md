@@ -4,6 +4,61 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2027.1.354 — Windows: the eight failures of the first full run, explained
+
+The output of that run (Windows Smoke Test on v2026.12.352) has all eight.
+Three were faults in the program, five in the tests. Running them again
+on Windows found a fourth fault, the picker's.
+
+**Faults in the program.**
+- **An iPhone app snapshot named @2x was drawn scrambled on Windows**
+  (`test_aapl_tiled_astc`). The order of its blocks depends on the @2x in
+  the name it had on the evidence. That name was looked up with "/" where
+  a run made on Windows records "\\", so it was never found, and the
+  picture was drawn as though it were not @2x. Only tiled snapshots (iOS
+  16 on) are affected; the recovered file and its hashes were always
+  right. A case opened in this release drops the tiles, previews and
+  similarity, face and screening results made from its textures, once,
+  and they are made again (`textures.DECODE_VERSION` 3); grades are kept.
+  **On Windows, look again at @2x snapshots graded in an earlier release.**
+- **manifest.csv open in Excel as a run ended** (`test_store_names`).
+  Windows refused to replace it, and the run stopped there, before
+  manifest.json was written: a finished run was listed as one that never
+  finished. The file is now tried again for under a second, then left as
+  it was; manifest.json is written, and the log and the report say so.
+- **A long evidence path took the line above the tiles to two**
+  (`test_browser_flow_346`) and pushed the second row of tiles off a
+  1280 x 720 screen. It is one line now, cut short with an ellipsis, the
+  whole path in its tooltip. The test uses a long path, so it fails on
+  Linux too if this comes back.
+
+- **The file picker's Up button could not leave a drive**
+  (`test_new_folder`). At C:\ it stayed there, or went to the folder the
+  program was started in, instead of showing the list of drives. The
+  drive buttons above the list did work.
+
+**Tests that asked Windows for what it does not do.** No check was removed.
+- `test_settings` used `/proc/...` as a folder nobody can make; Windows
+  made it. It is now a folder inside a file.
+- `test_video_isolation` stood a shell script in for the packaged program;
+  on Windows it is now a command file.
+- `test_source_unavailable` renamed an open image to stand for a drive
+  being unplugged. The image is now reached through a link, and the link
+  is what goes.
+- `test_upgrade_keeps_cases` left its own database open and then deleted it.
+- `test_engine_honesty_320` moved a case.db the program had open. On
+  Windows the handle is let go of first, so what is checked there is that
+  the new file is noticed.
+
+Two more failed again on Windows once v2026.12.353 had fixed their first
+fault, and one failed there for the first time:
+- `test_browser_resume_349` and `test_new_folder` looked for a folder on
+  the page by its path, in a selector, where a backslash begins an escape.
+- `test_browser_stale_case` looked once, 4 s after the second run began,
+  for that run's own case. It now waits for it, and it must still come
+  while the run carves. That the Windows machine was only slow is likely,
+  not proved: the old test did not print what it saw, and this one does.
+
 ## v2026.12.353 — Windows: the time zones that were never there, and tests that only ran on Linux
 
 The Windows Smoke Test ran the whole test suite on Windows for the first

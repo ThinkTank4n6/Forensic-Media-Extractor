@@ -8,6 +8,7 @@ writers in one process. Names are now claimed by creating them exclusively,
 and temporary names are unique.
 """
 import hashlib
+import json
 import os
 import random
 import shutil
@@ -55,5 +56,38 @@ for w in writers:
     w.close({})
 shutil.rmtree(root, ignore_errors=True)
 ok = distinct and intact and not leftovers
+
+# manifest.csv open in Excel as the run ends: Windows will not replace it.
+# The run must still end with its manifest.json (v2027.1.354).
+case = tempfile.mkdtemp(prefix="fme_store_names-")
+out = media_core.OutputManager(case, metadata=False)
+out.store(iter([b"\xff\xd8\xff\xe0" + bytes(range(256)) * 40 + b"\xff\xd9"]), category="image",
+          ext="jpg", stem="one", engine="carve")
+real_replace = os.replace
+
+
+def refuse_csv(src, dst):
+    if str(dst).endswith("manifest.csv"):
+        raise PermissionError(13, "Access is denied", dst)
+    return real_replace(src, dst)
+
+
+held = open(os.path.join(case, "manifest.csv"), encoding="utf-8")     # refuses it on Windows
+if os.name != "nt":
+    os.replace = refuse_csv
+summary = {}
+try:
+    out.close(summary)
+finally:
+    os.replace = real_replace
+    held.close()
+with open(os.path.join(case, "manifest.json"), encoding="utf-8") as fh:
+    written = json.load(fh)
+finished = len(written["files"]) == 1 and written["summary"].get("csv_not_rewritten") == 1
+tidy = not [n for n in os.listdir(case) if n.endswith(".tmp")]
+print(f"manifest.csv held open as the run ends: manifest.json is written and says so: {finished}")
+print(f"and nothing is left beside it: {tidy}")
+shutil.rmtree(case, ignore_errors=True)
+ok = ok and finished and tidy
 print("\nALL CHECKS PASS" if ok else "\nFAILURES ABOVE")
 sys.exit(0 if ok else 1)

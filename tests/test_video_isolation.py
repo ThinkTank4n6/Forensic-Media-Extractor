@@ -57,9 +57,12 @@ def run_as_frozen(action):
     """Run `action` as a frozen build would: sys.frozen set, and
     sys.executable a program that takes `_worker` as its first argument --
     which is what the packaged executable does through fme.cli."""
-    exe = os.path.join(ROOT, "ForensicMediaExtractor")
+    exe = os.path.join(ROOT, "ForensicMediaExtractor" + (".cmd" if os.name == "nt" else ""))
     with open(exe, "w") as fh:
-        fh.write(f"#!/bin/sh\ncd '{PROJECT}' && exec '{sys.executable}' -m fme \"$@\"\n")
+        if os.name == "nt":
+            fh.write(f'@cd /d "{PROJECT}" && "{sys.executable}" -m fme %*\n')
+        else:
+            fh.write(f"#!/bin/sh\ncd '{PROJECT}' && exec '{sys.executable}' -m fme \"$@\"\n")
     os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
     was_exe, sys.executable = sys.executable, exe
     sys.frozen = True
