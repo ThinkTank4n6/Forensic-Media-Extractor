@@ -104,7 +104,9 @@ try:
         page.wait_for_timeout(800)
 
         print("The case list")
-        row = page.locator(f'#cases-list .case[data-open="{case}"]')
+        # A backslash begins an escape in a selector, and a Windows path is full of them.
+        quoted = case.replace("\\", "\\\\")
+        row = page.locator(f'#cases-list .case[data-open="{quoted}"]')
         check("the stopped case is on the list", row.count() == 1)
         check("it says it stopped before the end",
               "stopped before the end" in (row.text_content() or ""), (row.text_content() or "")[:120])

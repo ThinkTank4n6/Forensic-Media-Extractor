@@ -44,6 +44,15 @@ Three were faults in the program, five in the tests.
   Windows the handle is let go of first, so what is checked there is that
   the new file is noticed.
 
+Two more failed again on Windows once v2026.12.353 had fixed their first
+fault, and one failed there for the first time:
+- `test_browser_resume_349` and `test_new_folder` looked for a folder on
+  the page by its path, in a selector, where a backslash begins an escape.
+- `test_browser_stale_case` looked once, 4 s after the second run began,
+  for that run's own case. It now waits for it, and it must still come
+  while the run carves. That the Windows machine was only slow is likely,
+  not proved: the old test did not print what it saw, and this one does.
+
 ## v2026.12.353 — Windows: the time zones that were never there, and tests that only ran on Linux
 
 The Windows Smoke Test ran the whole test suite on Windows for the first

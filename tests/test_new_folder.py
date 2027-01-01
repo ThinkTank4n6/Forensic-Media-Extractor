@@ -115,7 +115,9 @@ try:
         # The picker opens on the folder holding the current one; into it.
         page.wait_for_function("(p) => document.getElementById('browse-path').value === p",
                                arg=ROOT, timeout=10000)
-        page.click(f"#browse-list .entry[data-path='{parent}']")
+        # A backslash begins an escape in a selector, and a Windows path is full of them.
+        quoted = parent.replace("\\", "\\\\")
+        page.click(f"#browse-list .entry[data-path='{quoted}']")
         page.wait_for_function("(p) => document.getElementById('browse-path').value === p",
                                arg=parent, timeout=10000)
         check("the picker has a New folder button",

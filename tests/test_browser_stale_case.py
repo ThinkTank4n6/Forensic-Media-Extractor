@@ -119,8 +119,19 @@ try:
         else:
             check("the second run does not show the first case's grade",
                   look["grade"] is None, str(look["grade"]))
-            check("and holds its own case, not the first's",
-                  look["caseFor"] == look["job"] != first)
+            # Waited for, not looked at once: a loaded machine can take longer
+            # than the 4 s above to answer. It must still come during the carve;
+            # the end of a run loads the case whatever happened before it.
+            own = page.wait_for_function("""(sha) => {
+                const status = document.getElementById('status').innerText;
+                return (caseFor === jobId || !status.startsWith('carving'))
+                  && {job: jobId, caseFor, status,
+                      grade: (decisions[sha] || {}).category ?? null}; }""",
+                arg=digest, timeout=60000).json_value()
+            check("and holds its own case, not the first's, while it carves",
+                  own["caseFor"] == own["job"] != first
+                  and own["status"].startswith("carving") and own["grade"] is None,
+                  f"{own}, first {first}")
         check("nothing the page did threw", not thrown, "; ".join(thrown[:2]))
         browser.close()
 finally:
