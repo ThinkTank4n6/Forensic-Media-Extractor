@@ -521,8 +521,39 @@ def _p_icns(read: Reader, start: int, cap: int):
     return total, None
 
 
+# A PCX body is literal bytes below 0xC0, and pairs: 0xC0 plus a count, then
+# the byte repeated.
+_PCX_TOKEN = re.compile(rb"[\x00-\xbf]+|[\xc0-\xff][\x00-\xff]")
+
+
+def _pcx_body_end(read: Reader, start: int, cap: int, need: int) -> Optional[int]:
+    """Where `need` decoded bytes of picture end, or None if the data ends first."""
+    pos = 128
+    while pos < cap:
+        buf = read(start + pos, min(1 * MIB, cap - pos))
+        used = 0
+        for token in _PCX_TOKEN.finditer(buf):
+            first = buf[token.start()]
+            if first >= 0xC0:
+                need -= first & 0x3F
+            else:
+                size = token.end() - token.start()
+                if size >= need:
+                    return pos + token.start() + need
+                need -= size
+            used = token.end()
+            if need <= 0:
+                return pos + used
+        if not used:
+            return None
+        pos += used
+    return None
+
+
 def _p_pcx(read: Reader, start: int, cap: int):
-    """PCX has no length field, so bound it by its own image geometry."""
+    """PCX has no length field: its runs are counted until the picture its
+    header describes is full. Bounding it by the unpacked size instead added
+    whatever followed the picture to the file, and so changed its hash."""
     hdr = read(start, 128)
     if len(hdr) < 128 or hdr[0] != 0x0A or hdr[2] != 1:
         return None
@@ -534,9 +565,14 @@ def _p_pcx(read: Reader, start: int, cap: int):
         return None
     if xmax < xmin or ymax < ymin or (xmax - xmin) > 30000 or (ymax - ymin) > 30000:
         return None
-    raw = bytes_per_line * planes * (ymax - ymin + 1)
-    # Run-length encoded, so the stored size is bounded by the raw size.
-    return min(128 + raw + 769, cap), None
+    end = _pcx_body_end(read, start, cap,
+                        bytes_per_line * planes * (ymax - ymin + 1))
+    if end is None:
+        return cap, None        # no end found: a guess, and labeled as one
+    # A 256-color picture is followed by 0x0C and its palette.
+    if bpp == 8 and planes == 1 and read(start + end, 1) == b"\x0c":
+        end += 769
+    return min(end, cap), None
 
 
 def _p_m2ts(read: Reader, start: int, cap: int):

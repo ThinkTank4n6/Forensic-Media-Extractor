@@ -4,6 +4,36 @@ The release number is in `VERSION` and is reported by both GUIs, the console
 banner, and the Project VIC and LAVA exports, so a report can be traced back
 to the build that produced it.
 
+## v2027.1.355 — Files at the very end of an image, and where a PCX ends
+
+Both were found by carving NIST's CFReDS images. L0_Graphic.dd and
+L0_Video.dd are now 6 of 6 each, every file matching NIST's original byte
+for byte; each was 5 of 6.
+
+- **A file that ended on the image's last byte could be missed.** NIST's
+  vid6.wmv is the last thing on L0_Video.dd and was not found. Its length
+  was worked out correctly, but a length that reached the end of the image
+  was taken for "no end found"; the file was then cut at the first bytes
+  inside it that looked like another header, and dropped as too short. This
+  was true of every format measured by FME's own parsers: WMV and WMA, FLV,
+  QuickTime without an ftyp, JPEG 2000, SWF, WMF, ICNS and base64 text, each
+  reproduced. JPEG, PNG, GIF, BMP, TIFF, MP4, AVI and MP3 were not affected,
+  nor were MPEG streams. The same judge reads files inside containers, so a
+  file ending where its container's data ends was missed in the same way.
+  **An image carved in an earlier release may hold one more file at its
+  very end.**
+- **A PCX was carved at the wrong length.** The format records no length,
+  and FME used the picture's unpacked size. Most were too long, with
+  whatever followed on the disk inside them; a bright or noisy picture,
+  which PCX stores in more bytes than it unpacks to, lost its last rows.
+  The end is now found by reading the picture's own data to its last pixel,
+  and the 256-color palette after it. **The hash of a PCX carved in an
+  earlier release is probably not the original file's**, so it would not
+  have matched a hash set.
+
+Found beside them and not changed: see docs/AUDIT.md, Open 9.
+`tests/test_file_at_image_end.py` is the check.
+
 ## v2027.1.354 — Windows: the eight failures of the first full run, explained
 
 The output of that run (Windows Smoke Test on v2026.12.352) has all eight.

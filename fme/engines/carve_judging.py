@@ -79,9 +79,16 @@ def _carve_candidate(reader, sig, file_start: int, total: int,
     length was arrived at: header, parsed or capped (see carve_judge).
     """
     cap = MAX_IMAGE_DEFAULT if sig.category == "image" else MAX_VIDEO_DEFAULT
-    cap = min(cap, max_carve_size, total - file_start)
+    room = total - file_start
+    cap = min(cap, max_carve_size, room)
     if cap <= 0:
         return None
+    # Where the image's end is the limit, the parser is allowed one byte past
+    # it. A length of exactly `room` is then a file that ends where the image
+    # ends, and only a longer one means the parser found no end. Told apart by
+    # nothing before, a WMV that was the last thing on a disk was taken for a
+    # guess, cut at the first header-like bytes inside it, and lost.
+    limit = cap + 1 if cap == room else cap
 
     def read(off: int, length: int) -> bytes:
         # A read the source refuses is an unreadable stretch, not a parser
@@ -99,7 +106,7 @@ def _carve_candidate(reader, sig, file_start: int, total: int,
     parser = PARSERS.get(sig.parser, _p_generic)
     result = None
     try:
-        result = parser(read, file_start, cap)
+        result = parser(read, file_start, limit)
     except (struct.error, ValueError, OverflowError, IndexError) as exc:
         LOG.debug("parser %s failed at %d: %s", sig.parser, file_start, exc)
     except Exception as exc:  # noqa: BLE001 - one bad parse never ends a carve
@@ -111,8 +118,9 @@ def _carve_candidate(reader, sig, file_start: int, total: int,
             errors["parser_errors"] = errors.get("parser_errors", 0) + 1
     fme_length, ext_override = (result if result and result[0]
                                 and result[0] > 0 else (None, None))
+    no_end = bool(fme_length) and fme_length >= limit
     if fme_length:
-        fme_length = min(fme_length, total - file_start)
+        fme_length = min(fme_length, room)
 
     use_judge = sig.key in carve_judge.JUDGED
     if use_judge:
@@ -144,16 +152,16 @@ def _carve_candidate(reader, sig, file_start: int, total: int,
             return None
         length = fme_length
         bounded = "parsed"
-        # Running to the cap means the parser found no end: its length is a
+        # Running to the limit means the parser found no end: its length is a
         # guess. Not for a stream parser that stopped at the end of the
         # image -- it validated every packet up to there, and the image
         # simply ended. Read as a guess, the stream was cut at the first
         # bytes inside it that looked like a header and then dropped as too
         # short, so an MPEG-TS recording that was the last thing on a card,
         # or the whole of an extracted segment, was never carved.
-        at_image_end = file_start + length >= total and cap >= total - file_start
+        at_image_end = length >= room
         if sig.parser in WEAK_PARSERS or (
-                length >= cap and not (sig.parser in STREAM_PARSERS and at_image_end)):
+                no_end and not (sig.parser in STREAM_PARSERS and at_image_end)):
             # Length was a guess, not a parsed structure. Cut it at the next
             # file header so a junk match cannot swallow real files -- and a
             # guess cut that short is not a file at all.
