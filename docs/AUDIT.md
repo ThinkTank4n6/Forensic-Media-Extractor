@@ -453,6 +453,15 @@ what closed them, so they are not reopened by mistake.
    decoding of its own output lives inside OpenCV; moving it to ONNX Runtime
    means writing that decoding here, and should wait for real faces to check
    it against (5, above).
+9. **Carving gaps seen while fixing v2027.1.355**, none of them fixed.
+   - An EMF is never carved: `_p_emf` reads the file's size at offset 8,
+     where the format keeps the picture's left edge; the size is at 48.
+     From the format's layout; no EMF from a real program was tried.
+   - Only PCX version 5 has a signature. Versions 0, 2, 3 and 4 (1-bit and
+     16-color pictures, mostly) are not looked for.
+   - A JPEG XR is carved 64 KB past its directory, a guess labeled "parsed".
+   - A WMV or FLV cut off by the end of the image is still judged as a
+     guess, and can be dropped.
 
 ### Closed
 
