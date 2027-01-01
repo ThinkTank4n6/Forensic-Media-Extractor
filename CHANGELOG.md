@@ -7,7 +7,8 @@ to the build that produced it.
 ## v2027.1.354 — Windows: the eight failures of the first full run, explained
 
 The output of that run (Windows Smoke Test on v2026.12.352) has all eight.
-Three were faults in the program, five in the tests.
+Three were faults in the program, five in the tests. Running them again
+on Windows found a fourth fault, the picker's.
 
 **Faults in the program.**
 - **An iPhone app snapshot named @2x was drawn scrambled on Windows**
@@ -30,6 +31,11 @@ Three were faults in the program, five in the tests.
   1280 x 720 screen. It is one line now, cut short with an ellipsis, the
   whole path in its tooltip. The test uses a long path, so it fails on
   Linux too if this comes back.
+
+- **The file picker's Up button could not leave a drive**
+  (`test_new_folder`). At C:\ it stayed there, or went to the folder the
+  program was started in, instead of showing the list of drives. The
+  drive buttons above the list did work.
 
 **Tests that asked Windows for what it does not do.** No check was removed.
 - `test_settings` used `/proc/...` as a folder nobody can make; Windows

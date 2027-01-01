@@ -2401,7 +2401,9 @@ def _parent_of(path: str):
     started on. None means there really is nothing above.
     """
     absolute = os.path.abspath(path)
-    parent = os.path.dirname(absolute.rstrip(os.sep) or os.sep)
+    # Not stripped of its last separator first: that made "C:\\" into "C:",
+    # which is the folder the program runs in, not the list of drives.
+    parent = os.path.dirname(absolute)
     if parent and parent != absolute:
         return parent
     if os.name == "nt":

@@ -9,6 +9,7 @@ The route first -- what it refuses -- then the whole thing in Chromium, from
 the results folder's Browse button to the field holding the new folder.
 """
 import _sandbox  # noqa: F401 -- program state goes to a temp folder
+import ntpath
 import os
 import shutil
 import socket
@@ -16,7 +17,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import urllib.request
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
@@ -83,6 +86,14 @@ def free_port():
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
+
+print("The folder above, on Windows")
+with mock.patch.object(gui, "os", types.SimpleNamespace(path=ntpath, sep="\\", name="nt")):
+    for path, above in (("C:\\Cases\\DC26", "C:\\Cases"), ("C:\\Cases", "C:\\"), ("C:\\", ""),
+                        ("\\\\server\\share\\Cases", "\\\\server\\share\\"),
+                        ("\\\\server\\share\\", "")):
+        found = gui._parent_of(path)
+        check(f"{path} -> {above or 'the list of drives'}", found == above, repr(found))
 
 PORT = free_port()
 server = subprocess.Popen(
